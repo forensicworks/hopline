@@ -24,7 +24,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-(window.HOPLINE_PACKS = window.HOPLINE_PACKS || {})["mining-pools"] = {"format":"hopline-labels","version":1,"name":"Mining pools (mempool.space)","source":"mempool/mining-pools, pools-v2.json at commit d2ddbfa (2026-11-12)","licence":"MIT","attribution":"mempool/mining-pools (used by mempool.space), MIT License, Copyright (c) 2019 btc.com and contributors","sourceUrl":"https://github.com/mempool/mining-pools","asOf":"2026-11-12","labels":[
+(window.HOPLINE_PACKS = window.HOPLINE_PACKS || {})["mining-pools"] = {"format":"hopline-labels","version":1,"name":"Mining pools (mempool.space)","source":"mempool/mining-pools, pools-v2.json at commit 51347ee (2026-11-29)","licence":"MIT","attribution":"mempool/mining-pools (used by mempool.space), MIT License, Copyright (c) 2019 btc.com and contributors","sourceUrl":"https://github.com/mempool/mining-pools","asOf":"2026-11-29","labels":[
 {"address":"11wC5KcbgrWRBb43cwADdVrxgyF8mndVC","label":"Mining pool: MiningCity","category":"MINING","url":"https://www.miningcity.com"},
 {"address":"122pN8zvqTxJaA8fRY1PDBu4QYodqE5m2X","label":"Mining pool: Binance Pool","category":"MINING","url":"https://pool.binance.com"},
 {"address":"125m2H43pwKpSZjLhMQHneuTwTJN5qRyYu","label":"Mining pool: SpiderPool","category":"MINING","url":"https://www.spiderpool.com"},
