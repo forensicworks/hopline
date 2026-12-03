@@ -3621,7 +3621,11 @@
     } else {
       if (n.type === 'data') {
         kv(dl, 'Output', S.shortId(n.txid, 8) + ':' + n.vout);
-        kv(dl, 'Text', n.dataText); kv(dl, 'Hex', n.dataHex ? (n.dataHex.length > 160 ? n.dataHex.slice(0, 160) + '…' : n.dataHex) : '(empty)');
+        kv(dl, 'Text', n.dataText);
+        var opData = M.dataOf(n), opProto = M.protocolInfo(opData.protocol);
+        if (opProto) kv(dl, 'Protocol', opProto.name + '. ' + opProto.what);
+        if (opData.parts) kv(dl, 'Readable parts', opData.parts.map(function (p) { return '“' + p + '”'; }).join(', ') + '. Readable characters in data that is not text: a tag or a name, or a run that turns up by chance in a hash.');
+        kv(dl, 'Hex', n.dataHex ? (n.dataHex.length > 160 ? n.dataHex.slice(0, 160) + '…' : n.dataHex) : '(empty)');
         var omni = n.dataHex ? M.decodeOmni(n.dataHex) : null;
         if (omni) kv(dl, 'Omni Layer', omni.text + '. The tokens move on the Omni ledger, not on Bitcoin, so the bitcoin amounts of this transaction are not the value moved; Hopline cannot check that the ledger carried it out.');
       } else if (n.type === 'nonstd') {
@@ -3771,7 +3775,12 @@
         var fl = g.flowOf(n.id); if (fl.own > 0) line('From others', mixText(S.fmtBtc(fl.fromOthers) + ' BTC', fiatFlow(fl).from) + ' · the rest, ' + S.fmtBtc(fl.own) + ' BTC, is its own change');
         line('First on chain', n.firstSeen != null ? S.fmtTime(n.firstSeen) : null);
         var cl = analysis().clusters.byAddr.get(n.id); if (cl) line('Cluster', cl.label + ' · ' + cl.size + ' addresses spent together');
-      } else if (n.type === 'data') { line('OP_RETURN', n.dataText || (n.dataHex ? n.dataHex.slice(0, 48) + (n.dataHex.length > 48 ? '…' : '') : 'empty')); }
+      } else if (n.type === 'data') {
+        line('OP_RETURN', n.dataText || (function () {
+          var lb = M.dataLabel(M.dataOf(n)), hx = n.dataHex ? n.dataHex.slice(0, 48) + (n.dataHex.length > 48 ? '…' : '') : '';
+          return lb && hx ? lb + ' · ' + hx : lb || hx || 'empty';
+        }()));
+      }
       else if (n.type === 'coinbase') line('Coinbase', 'newly created coins');
       else if (n.type === 'group') {
         line('Group', n.groupText); line('Total', S.fmtBtc(n.received) + ' BTC'); line('Each', S.fmtBtc(n.min) + ' to ' + S.fmtBtc(n.max) + ' BTC'); line('Dates', dateRange(n.firstSeen, n.lastSeen));
@@ -6586,7 +6595,7 @@
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
     var model = { title: title, preparedBy: by, generated: Date.now(), evidence: base, nodes: base.nodes, edges: base.edges,
                   analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
-                  dustSats: state.dustSats, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
+                  dustSats: state.dustSats, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
     return RP.build(model).then(function (r) {
       download('hopline-report-' + stamp() + '.html', r.html, 'text/html;charset=utf-8');

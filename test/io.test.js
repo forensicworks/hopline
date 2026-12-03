@@ -334,7 +334,8 @@ test('the node CSV names what each outside source said about a wallet in one cel
   g.upsertNode({ id: ID.addr('B'), type: 'addr', address: 'B', ext: { arkham: { found: false, at: 1700000000 } } });
   g.upsertNode({ id: ID.addr('C'), type: 'addr', address: 'C' });
   const rows = parseCsv(IO.toCsv(g, 'nodes')), col = rows[0].indexOf('ext_lookups');
-  assert.equal(IO.NODE_COLS.indexOf('ext_lookups'), IO.NODE_COLS.length - 1 - IO.SRC_COLS.length, 'added at the end (only the src_ columns come after it): the columns a script already reads stay where they were');
+  assert.equal(IO.NODE_COLS.indexOf('op_return_parts'), IO.NODE_COLS.length - 1 - IO.SRC_COLS.length, 'added at the end (only the src_ columns come after it): the columns a script already reads stay where they were');
+  assert.equal(IO.NODE_COLS.indexOf('ext_lookups') + 2, IO.NODE_COLS.indexOf('op_return_parts'), 'the two OP_RETURN columns follow the last column that existed before them');
   const by = (id) => rows.find((r) => r[0] === ID.addr(id))[col];
   assert.equal(by('A'), 'Arkham Intelligence: =HYPERLINK("http://x") · Hot (cex) [2023-11-14 22:13:20 UTC]', 'the cell starts with the source, never with the name, so a name that begins with = cannot start a formula');
   assert.equal(by('B'), 'Arkham Intelligence: no entry [2023-11-14 22:13:20 UTC]');

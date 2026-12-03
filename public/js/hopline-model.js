@@ -38,8 +38,87 @@
     return out;
   }
 
-  /** Decode an OP_RETURN script (hex) into {hex, text}. text is '' unless the payload is mostly printable. */
-  function decodeOpReturn(scriptHex) {
+  // What an OP_RETURN payload says. It is TEXT when most of it can be read: printable ASCII, or valid UTF-8 (letters of any script, numbers, punctuation, symbols; a control or invisible character is shown as a
+  // dot, so that text cannot hide or reorder what is read). A payload that is not text may still be recognised as a protocol's own (a MARKER Hopline knows: Runes, Counterparty, Open Assets, a block's witness
+  // commitment) or hold readable PARTS (a tag, a name, a URL among binary fields). Whatever it is, it is what the sender WROTE: Hopline does not decode these protocols and cannot check that their ledgers carried it out.
+  var OP_RETURN_PROTOCOLS = {
+    runes: { name: 'Runes runestone', label: 'Runes runestone (not decoded)',
+             what: 'The script is OP_RETURN followed by OP_13, which is how the Runes protocol marks a runestone: an instruction to etch, mint or move runes on the Runes ledger, not in the bitcoin amounts of this transaction. Hopline does not decode it and cannot check that it is valid.' },
+    counterparty: { name: 'Counterparty message', label: 'Counterparty message (not decoded)',
+                    what: 'The data carries the marker CNTRPRTY of Counterparty (it encrypts its data with the transaction ID of the first input as the key, and Hopline decrypts the first eight bytes to look for the marker): a message for the Counterparty ledger, such as a transfer of an asset or an order on its exchange. The assets move on that ledger, not in the bitcoin amounts. Hopline does not decode the message and cannot check that it is valid.' },
+    openassets: { name: 'Open Assets marker', label: 'Open Assets marker (not decoded)',
+                  what: 'The data starts with the marker of the Open Assets protocol (OA, version 1.0): an instruction for coloured coins, saying how many units of an asset go to which outputs, with optional metadata. The assets move by that rule, not by the bitcoin amounts. Hopline does not decode it and cannot check that it is valid.' },
+    witness: { name: 'Witness commitment', label: 'Witness commitment of the block (a hash, not a message)',
+               what: 'The commitment to the block\'s witness data (BIP 141): the marker aa21a9ed and a 32-byte hash, which a miner writes in the coinbase transaction. It is not a message and moves no coins.' }
+  };
+  var UTF8 = (function () { try { return typeof TextDecoder === 'function' ? new TextDecoder('utf-8', { fatal: true }) : null; } catch (e) { return null; } }());
+  var PRINTABLE = (function () { try { return new RegExp('^[\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}\\p{Zs}]$', 'u'); } catch (e) { return null; } }());
+  var MAX_TEXT = 120, MAX_PARTS = 4, MAX_PART = 60;
+
+  function arc4(key, data, n) {                                                                    // the first n bytes of data decrypted with RC4, which is what Counterparty encrypts its data with
+    var S = [], i, j = 0, a = 0, b = 0, t, out = [];
+    for (i = 0; i < 256; i++) S[i] = i;
+    for (i = 0; i < 256; i++) { j = (j + S[i] + key[i % key.length]) & 255; t = S[i]; S[i] = S[j]; S[j] = t; }
+    for (i = 0; i < n && i < data.length; i++) { a = (a + 1) & 255; b = (b + S[a]) & 255; t = S[a]; S[a] = S[b]; S[b] = t; out.push(data[i] ^ S[(S[a] + S[b]) & 255]); }
+    return out;
+  }
+  function asciiOf(bytes) { return bytes.map(function (x) { return String.fromCharCode(x); }).join(''); }
+
+  /** The text of a payload (an array of bytes), or ''. Valid UTF-8 with a non-ASCII character is read as UTF-8 (from six bytes: shorter ones are valid UTF-8 by chance too often); anything else needs four bytes and four in five printable ASCII. */
+  function textOf(payload) {
+    if (payload.length < 4) return '';
+    if (UTF8 && PRINTABLE && payload.length >= 6 && payload.some(function (x) { return x >= 128; })) {
+      var s = null;
+      try { s = UTF8.decode(new Uint8Array(payload)); } catch (e) { s = null; }
+      if (s !== null) {
+        var chars = Array.from(s), shown = 0;
+        var read = chars.map(function (c) { if (PRINTABLE.test(c)) { shown++; return c; } return '.'; });
+        if (shown / chars.length >= 0.8) return read.slice(0, MAX_TEXT).join('');
+      }
+    }
+    var printable = payload.filter(function (x) { return x >= 32 && x < 127; }).length;
+    if (printable / payload.length >= 0.8) return payload.slice(0, MAX_TEXT).map(function (x) { return (x >= 32 && x < 127) ? String.fromCharCode(x) : '.'; }).join('');
+    return '';
+  }
+
+  /** The protocol a payload belongs to by a marker Hopline knows (a key of OP_RETURN_PROTOCOLS), or ''. b is the script, payload what it pushes; ctx may say { firstInput: the txid of the first input, coinbase: true }. */
+  function protocolOf(b, payload, ctx) {
+    ctx = ctx || {};
+    if (b[0] === 0x6a && b[1] === 0x5d) return 'runes';                                              // OP_RETURN OP_13: the Runes protocol's runestone
+    if (payload.length >= 6 && payload[0] === 0x4f && payload[1] === 0x41 && payload[2] === 0x01 && payload[3] === 0x00) return 'openassets';
+    if (ctx.coinbase === true && payload.length === 36 && payload[0] === 0xaa && payload[1] === 0x21 && payload[2] === 0xa9 && payload[3] === 0xed) return 'witness';
+    if (payload.length >= 9) {
+      if (asciiOf(payload.slice(0, 8)) === 'CNTRPRTY') return 'counterparty';
+      if (/^[0-9a-fA-F]{64}$/.test(ctx.firstInput || '') && asciiOf(arc4(hexToBytes(ctx.firstInput), payload, 8)) === 'CNTRPRTY') return 'counterparty';
+    }
+    return '';
+  }
+
+  function wordByte(x) { return (x >= 48 && x <= 57) || (x >= 65 && x <= 90) || (x >= 97 && x <= 122) || ' _.:;/=|+@-'.indexOf(String.fromCharCode(x)) >= 0; }
+  function letterByte(x) { return (x >= 65 && x <= 90) || (x >= 97 && x <= 122); }
+  /**
+   * The readable parts of a payload that is not text: a tag it STARTS with (four characters or more, three of them letters: HEMI, RSKBLOCK:, id:name.id) and runs of eight or more characters anywhere (five of
+   * them letters). Shorter runs turn up by chance in any hash, so they are not offered. At most four, each cut at sixty characters.
+   */
+  function readableParts(payload) {
+    var parts = [], i = 0;
+    while (i < payload.length && parts.length < MAX_PARTS) {
+      if (!wordByte(payload[i])) { i++; continue; }
+      var j = i, letters = 0;
+      while (j < payload.length && wordByte(payload[j])) { if (letterByte(payload[j])) letters++; j++; }
+      if ((i === 0 && j - i >= 4 && letters >= 3) || (j - i >= 8 && letters >= 5)) {
+        parts.push(asciiOf(payload.slice(i, j)).replace(/^ +| +$/g, '').slice(0, MAX_PART));
+      }
+      i = j;
+    }
+    return parts;
+  }
+
+  /**
+   * Decode an OP_RETURN script (hex) into { hex, text } and, when there is something to say, protocol (a key of OP_RETURN_PROTOCOLS) or parts (readable parts of a payload that is not text, see readableParts).
+   * ctx is optional and only the Counterparty and witness-commitment checks use it: { firstInput: txid of the transaction's first input, coinbase: true for a coinbase transaction }.
+   */
+  function decodeOpReturn(scriptHex, ctx) {
     var b = hexToBytes(scriptHex || '');
     var payload = [];
     var i = (b[0] === 0x6a) ? 1 : 0;
@@ -55,12 +134,27 @@
       for (var k = 0; k < len && i < b.length; k++) payload.push(b[i++]);
     }
     var hex = payload.map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('');
-    var printable = payload.filter(function (x) { return x >= 32 && x < 127; }).length;
-    var text = '';
-    if (payload.length >= 4 && printable / payload.length >= 0.8) {
-      text = payload.slice(0, 120).map(function (x) { return (x >= 32 && x < 127) ? String.fromCharCode(x) : '.'; }).join('');
-    }
-    return { hex: hex, text: text };
+    var out = { hex: hex, text: textOf(payload) };
+    var protocol = protocolOf(b, payload, ctx);
+    if (protocol) out.protocol = protocol;
+    else if (!out.text && !decodeOmni(hex)) { var parts = readableParts(payload); if (parts.length) out.parts = parts; }       // an Omni instruction has its own decoder; its "omni" is no part to offer
+    return out;
+  }
+
+  /** The entry of OP_RETURN_PROTOCOLS for a protocol id, or null (an id that came out of a file is not trusted to be one of ours). */
+  function protocolInfo(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(OP_RETURN_PROTOCOLS, id) ? OP_RETURN_PROTOCOLS[id] : null; }
+  /** What a payload that is not text can be summed up as in one line (a known protocol, or its readable parts), or ''. d is what decodeOpReturn returns. */
+  function dataLabel(d) {
+    if (!d) return '';
+    var p = protocolInfo(d.protocol);
+    if (p) return p.label;
+    if (Array.isArray(d.parts) && d.parts.length) return 'readable parts: ' + d.parts.map(function (x) { return '“' + x + '”'; }).join(', ');
+    return '';
+  }
+  /** The decoding of a data vertex of the graph, in the shape decodeOpReturn returns. A workspace file can say anything in these fields: only a protocol of ours and up to four short strings get through. */
+  function dataOf(n) {
+    var parts = Array.isArray(n.dataParts) ? n.dataParts.filter(function (x) { return typeof x === 'string' && x; }).slice(0, MAX_PARTS).map(function (x) { return x.slice(0, MAX_PART); }) : [];
+    return { hex: n.dataHex || '', text: n.dataText || '', protocol: protocolInfo(n.dataProtocol) ? n.dataProtocol : undefined, parts: parts.length ? parts : undefined };
   }
 
   // ---- Omni Layer ------------------------------------------------------------------------------------------------------
@@ -174,15 +268,15 @@
     return out;
   };
 
-  function outputNode(g, txid, o, n) {
+  function outputNode(g, txid, o, n, ctx) {
     // returns the vertex id that receives output n of txid
     if (o.scriptpubkey_address) {
       g.upsertNode({ id: ID.addr(o.scriptpubkey_address), type: 'addr', address: o.scriptpubkey_address, scriptType: o.scriptpubkey_type });
       return ID.addr(o.scriptpubkey_address);
     }
     if (o.scriptpubkey_type === 'op_return') {
-      var d = decodeOpReturn(o.scriptpubkey);
-      g.upsertNode({ id: ID.data(txid, n), type: 'data', txid: txid, vout: n, scriptType: 'op_return', dataHex: d.hex, dataText: d.text });
+      var d = decodeOpReturn(o.scriptpubkey, ctx);
+      g.upsertNode({ id: ID.data(txid, n), type: 'data', txid: txid, vout: n, scriptType: 'op_return', dataHex: d.hex, dataText: d.text, dataProtocol: d.protocol || null, dataParts: d.parts || null });
       return ID.data(txid, n);
     }
     g.upsertNode({ id: ID.nonstd(txid, n), type: 'nonstd', txid: txid, vout: n, scriptType: o.scriptpubkey_type || 'nonstandard' });
@@ -242,9 +336,9 @@
       bip69: sortedBip69(t)
     });
 
-    var g = this;
+    var g = this, ctx = isCoinbase ? { coinbase: true } : { firstInput: t.vin && t.vin[0] ? t.vin[0].txid : null };
     t.vout.forEach(function (o, n) {
-      var target = outputNode(g, txid, o, n);
+      var target = outputNode(g, txid, o, n, ctx);
       g.upsertEdge({ id: ID.edgeOut(txid, n), source: txId, target: target, kind: 'out', txid: txid, vout: n,
                      amount: o.value || 0, time: time, confirmed: confirmed });
     });
@@ -517,5 +611,5 @@
     return g;
   };
 
-  return { Graph: Graph, ID: ID, decodeOpReturn: decodeOpReturn, decodeOmni: decodeOmni, omniAmount: omniAmount, OMNI_PROPERTIES: OMNI_PROPERTIES, mergeInto: mergeInto, balanceOf: balanceOf, balanceState: balanceState, historyRead: historyRead, historyOpen: historyOpen, txPartial: txPartial, spendingComplete: spendingComplete };
+  return { Graph: Graph, ID: ID, decodeOpReturn: decodeOpReturn, OP_RETURN_PROTOCOLS: OP_RETURN_PROTOCOLS, protocolInfo: protocolInfo, dataLabel: dataLabel, dataOf: dataOf, decodeOmni: decodeOmni, omniAmount: omniAmount, OMNI_PROPERTIES: OMNI_PROPERTIES, mergeInto: mergeInto, balanceOf: balanceOf, balanceState: balanceState, historyRead: historyRead, historyOpen: historyOpen, txPartial: txPartial, spendingComplete: spendingComplete };
 }));

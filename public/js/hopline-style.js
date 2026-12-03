@@ -194,8 +194,12 @@
     var d = new Date(unix * 1000);
     return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ' UTC';
   }
+  /** The short name of a recognised OP_RETURN protocol, for the label of its vertex (HoplineModel.OP_RETURN_PROTOCOLS has the full names), or ''. */
+  var DATA_SHORT = { runes: 'Runes', counterparty: 'Counterparty', openassets: 'Open Assets', witness: 'Witness' };
+  function dataShort(id) { return Object.prototype.hasOwnProperty.call(DATA_SHORT, id) ? DATA_SHORT[id] : ''; }
+
   function shortId(s, n) { n = n || 6; return s && s.length > 2 * n + 1 ? s.slice(0, n) + '…' + s.slice(-n) : (s || ''); }
 
   return { SCRIPT_COLORS: SCRIPT_COLORS, TYPE_COLORS: TYPE_COLORS, BALANCE_COLORS: BALANCE_COLORS, DIRECTION_PALETTES: DIRECTION_PALETTES, DEFAULT_DIRECTION: DEFAULT_DIRECTION, directionPalette: directionPalette, directionColors: directionColors, ageColor: ageColor, logScale: logScale, linScale: linScale,
-           makeStyle: makeStyle, legend: legend, fmtBtc: fmtBtc, fmtBtcShort: fmtBtcShort, fmtTime: fmtTime, fmtTimeFull: fmtTimeFull, shortId: shortId };
+           makeStyle: makeStyle, legend: legend, fmtBtc: fmtBtc, fmtBtcShort: fmtBtcShort, fmtTime: fmtTime, fmtTimeFull: fmtTimeFull, shortId: shortId, DATA_SHORT: DATA_SHORT, dataShort: dataShort };
 }));
