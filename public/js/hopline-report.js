@@ -161,12 +161,19 @@
       + ', ' + empty + ' held nothing.' + (unread ? ' The ' + unread + ' not read are not counted as empty.' : '') + ' A balance is what the server said when it was read, for that address only.</p>';
   }
 
+  /** What a data vertex says in a line: its text, else what kind of payload it is (a protocol, readable parts) and the start of its hex. */
+  function dataText(model, n) {
+    if (n.dataText) return n.dataText;
+    var label = model.dataLabel ? model.dataLabel(n) : '', hex = n.dataHex ? n.dataHex.slice(0, 40) : '';
+    return label && hex ? label + ' · ' + hex : label || hex || 'empty';
+  }
+
   function vertexText(model, nodes, id) {
     var n = nodes.get(id);
     if (!n) return esc(id);
     if (n.type === 'addr') { var nm = walletName(model, n); return '<code>' + esc(n.address) + '</code>' + (nm ? ' <b>' + esc(nm) + '</b>' : ''); }
     if (n.type === 'coinbase') return 'coinbase (newly created coins)';
-    if (n.type === 'data') return 'OP_RETURN ' + esc(n.dataText || (n.dataHex ? n.dataHex.slice(0, 40) : 'empty'));
+    if (n.type === 'data') return 'OP_RETURN ' + esc(dataText(model, n));
     if (n.type === 'nonstd') return 'non-standard output';
     return '<code>' + esc(id) + '</code>';
   }

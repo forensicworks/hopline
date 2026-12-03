@@ -11,6 +11,9 @@
 }(typeof self !== 'undefined' ? self : this, function (Model, IO, Style) {
   'use strict';
 
+  /** What decodeOpReturn needs to know about a transaction: whether it is a coinbase, and the txid of its first input (Counterparty encrypts its data with it). */
+  function opCtx(t) { var v = (t.vin || [])[0]; return v && v.is_coinbase ? { coinbase: true } : { firstInput: v ? v.txid : null }; }
+
   function nameOf(known, address) {
     var k = known && address ? known(address) : null;
     return k && k.label ? k : null;
@@ -41,7 +44,8 @@
       });
       (t.vout || []).forEach(function (o) {
         var addr = o.scriptpubkey_address || null, value = o.value || 0, self = addr === address, nm = nameOf(known, addr);
-        var data = o.scriptpubkey_type === 'op_return' ? Model.decodeOpReturn(o.scriptpubkey) : null;
+        var data = o.scriptpubkey_type === 'op_return' ? Model.decodeOpReturn(o.scriptpubkey, opCtx(t)) : null;
+        if (data) data.label = Model.dataLabel(data);
         outputs.push({ address: addr, value: value, type: o.scriptpubkey_type || null, self: self, label: nm ? nm.label : null, pack: nm ? nm.pack || null : null, data: data });
         outTotal += value; if (self) recv += value;
         if (nm && !self && addr) { var a = assoc.get(addr) || { address: addr, label: nm.label, pack: nm.pack || null, category: nm.category || null, sanctions: nm.sanctions === true, txs: 0, asInput: 0, asOutput: 0 }; a.asOutput += value; if (!seen.has('o' + addr) && !seen.has('i' + addr)) a.txs++; seen.add('o' + addr); assoc.set(addr, a); }

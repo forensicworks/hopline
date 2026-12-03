@@ -1,0 +1,176 @@
+{
+ "about": "Real OP_RETURN outputs of the public Bitcoin chain (txid, output number, the output script, the txid of the transaction's first input), sampled from mempool.space. Public data; used to test what Hopline reads out of such outputs.",
+ "outputs": {
+  "runes": {
+   "name": "a Runes runestone",
+   "height": 978602,
+   "txid": "8516fb9511e4eaf9576a50779e851d8a0a834a671dc4bdc18ea0b6892ac65823",
+   "vout": 1,
+   "script": "6a5d0414011400",
+   "firstInput": "48e47353e0bca1cff1a6f8203f6fb79c480d87f4ea1a99d7b52beb7be75f2319",
+   "coinbase": false
+  },
+  "counterparty_a": {
+   "name": "a Counterparty message (encrypted)",
+   "height": 975603,
+   "txid": "03fbb6b4a69bab3bf09f94e0ec4ccfd55b4bb68b52777aa851e3eace71a39009",
+   "vout": 0,
+   "script": "6a338f960905564f320384fa9f8eab8052b1dbdd32096880ce44892c3f6c8807f5a579a2fd6fe7604802ff91904991253b361e2027",
+   "firstInput": "20e14e6f7f4821b01d8d9de8ecee057fec2c0e9ac2e7575acb2909819ceb5359",
+   "coinbase": false
+  },
+  "counterparty_b": {
+   "name": "a Counterparty message (encrypted)",
+   "height": 975603,
+   "txid": "698f7776536509910dd30068b9fc7b521509aa994d748c0b23380133fb7666ca",
+   "vout": 0,
+   "script": "6a33e8502da83f3ffe3bd212bd0828b7711f4dc909190d5da7ae23f3689e33ef6df193e0f02cbd09222db3b7fd985a23b64e889637",
+   "firstInput": "3fa6e1bbcb4952e93e0c04f206aca3476a7980d7de38ce15284e7f1cb931f07c",
+   "coinbase": false
+  },
+  "counterparty_old": {
+   "name": "an older Counterparty message",
+   "height": 450000,
+   "txid": "abe63ffb0e9009d28d76a2373ed4b340e3a1e9ac07afcfe8991a1cddf54bbe35",
+   "vout": 1,
+   "script": "6a1c62276686b0abf069c268220b96f468ebaea6eaa3892def34d6dbe934",
+   "firstInput": "96d7eaf6538e895e59997c14950547b15dd7360a1835cc76ae2d790977abfde0",
+   "coinbase": false
+  },
+  "openassets_a": {
+   "name": "an Open Assets marker",
+   "height": 350000,
+   "txid": "dadc1673176852e6f0e7900f99085e385044895d9cea5faae92d30d723bd8632",
+   "vout": 0,
+   "script": "6a0d4f41010002c09a0c98e4d42300",
+   "firstInput": "064d901b4761b0ae1092ba7a5f52f85f4f8397cf6694503577036f76cd07f0fe",
+   "coinbase": false
+  },
+  "openassets_b": {
+   "name": "an Open Assets marker",
+   "height": 480000,
+   "txid": "1714f56f95b4545100db978dfedc58ed2b396cf3a1bb765798b29a0e410e5654",
+   "vout": 0,
+   "script": "6a114f41010003d0fdf2910ab0bece84010000",
+   "firstInput": "eb86038df0f3c3da93bed91f97fb0732aa655b342360993b7b3d7da88a6a91d7",
+   "coinbase": false
+  },
+  "witness": {
+   "name": "the witness commitment of a block, in its coinbase",
+   "height": 880000,
+   "txid": "fce1969f44229f4198aa408319e279098e46eb9515a31f1d3ad47f9bb0890abe",
+   "vout": 2,
+   "script": "6a24aa21a9ed18cf69f83b3a05366dedc7dcfb19699c10e1f7bee3953462e8afd634ed069fc0",
+   "firstInput": null,
+   "coinbase": true
+  },
+  "omni": {
+   "name": "an Omni Layer instruction",
+   "height": 520000,
+   "txid": "1f7d83c8f9cf797921b08d0e5ecd36f32c3e47011c080d55185049b3c484a5a7",
+   "vout": 1,
+   "script": "6a146f6d6e69000000000000002700000012a05f2000",
+   "firstInput": "ffa769eddd85959c3340cf3a1f0250f7738e141c3c99acd1b488255ae98ec4ab",
+   "coinbase": false
+  },
+  "text_thorchain": {
+   "name": "text: a THORChain memo",
+   "height": 880000,
+   "txid": "e4f81c87d2278dd33c9f417f16cb0599645031470e9c30227ee04bd6afb6efc2",
+   "vout": 2,
+   "script": "6a444f55543a35463045424442414439353332373342314342384342373644383937344142453741334238444245414442354130453442324538443337393730393942373136",
+   "firstInput": "57b4877a7e690cc85f6cff63053ffd767770921c5a8d2e4db845dc8b28cb54a0",
+   "coinbase": false
+  },
+  "text_heart": {
+   "name": "text: a heart emoji in UTF-8 (U+2764 and the variation selector U+FE0F)",
+   "height": 420000,
+   "txid": "e46992255fad3611b2b1825f79df24dff88018e71d30a8d62480bb5f41398f66",
+   "vout": 18,
+   "script": "6a06e29da4efb88f",
+   "firstInput": "4d44e07ecb474e01f1d36448a39d7b13a752cedba51f2d2bd74985f1aaef587e",
+   "coinbase": false
+  },
+  "text_short": {
+   "name": "text: ten bytes",
+   "height": 958603,
+   "txid": "0b67ef046dd2007eb8ca745f95fa1809b8f6f4c49da38d8d0d266cc8b67dc44f",
+   "vout": 0,
+   "script": "6a0a4d544c445f3931383932",
+   "firstInput": "41dc0a13231581b0edd3978c8255ad44bce8c0937f161154bcb19dea85a0ffd7",
+   "coinbase": false
+  },
+  "parts_spk": {
+   "name": "readable part: SPK (CoinSpark)",
+   "height": 380000,
+   "txid": "ff31b03947b8c1038ef3539e797de2bf85c5f75ddb020624833163776a83b991",
+   "vout": 2,
+   "script": "6a2853504b6d2e7668c950a8928442fbf6260000a7c5d3ee621a4499f3dce43322a5f266fcc3383b79b4",
+   "firstInput": "2df65347079d869f98ebfc6e7ee80166bce502efc46c55ec6146e87a9871cf8a",
+   "coinbase": false
+  },
+  "parts_id": {
+   "name": "readable part: a name",
+   "height": 580000,
+   "txid": "b3d3899bdabab733a49061efcd817125a734e52340e967e3ca7d17f9e6024965",
+   "vout": 0,
+   "script": "6a3c69643a79616e6465782e696400000000000000000000000000000000000000000000000000000000d7e21542ed27f19888b2ad34659c46a9cd14b220",
+   "firstInput": "10f709bde576b47cf5c808fc272cb3b0744eb1179cbc8cfa28fac9d04e400130",
+   "coinbase": false
+  },
+  "parts_rsk": {
+   "name": "readable part: RSKBLOCK:, in a coinbase",
+   "height": 640000,
+   "txid": "7d4d5072379c9ed8e39cc7ee6c9becc236c3a258a15b214e8e9121868f6a650a",
+   "vout": 1,
+   "script": "6a4c2952534b424c4f434b3a115f2f7a341bfd3a2ee2b8001c4011639afea9b22fa4bcdb2ecf64180026c2ba",
+   "firstInput": null,
+   "coinbase": true
+  },
+  "parts_core": {
+   "name": "readable part: CORE",
+   "height": 880000,
+   "txid": "fce1969f44229f4198aa408319e279098e46eb9515a31f1d3ad47f9bb0890abe",
+   "vout": 3,
+   "script": "6a2d434f5245012e50087fb834747606ed01ad67ad0f32129ab431e6d18fda214e5b9f350ffc7b6cf3058b9026e765",
+   "firstInput": null,
+   "coinbase": true
+  },
+  "parts_hemi": {
+   "name": "readable part: HEMI",
+   "height": 978602,
+   "txid": "65c4ad799aa096f77ca541221db42ae9ed065505c903890383a4456ad645a94e",
+   "vout": 1,
+   "script": "6a4c5048454d49010195198a00598bed467081ecb3d7195df3f5f1ed70af42f837d4655de0b19da897f4bc44180e8981284444b8502025882301b85410494fdefe8d5ce7a1452d0ef459dc9f080b12c481321c",
+   "firstInput": "a7429d22f3a7759a46af728ca56620f4f7bc26e871012638162719c6ccb1d9ba",
+   "coinbase": false
+  },
+  "parts_lifi": {
+   "name": "readable part: =|lifi (starts with =)",
+   "height": 958603,
+   "txid": "ad4e3106090c22e0ae9b898f70fd18b7592528b50a721634c7cd683af7910467",
+   "vout": 1,
+   "script": "6a0a3d7c6c696669f4b6efc4",
+   "firstInput": "6dd090bfb6579aba8e28f173c38f97a301d7f3899c5f50bf188fb07183d3944c",
+   "coinbase": false
+  },
+  "hex_stacks": {
+   "name": "binary: starts with X2[ (no readable part offered)",
+   "height": 978602,
+   "txid": "81b9a6fdc2453ce2a76d2e0b345a5e31078d877762d24b007920c46656374492",
+   "vout": 0,
+   "script": "6a4c5058325b1ac0048e201b2f36818054f27e8db0ce47a69c5f6d991f7798b3e814806ddefbe69881a8fe56e496eb229bb5a2b071232d8292370e5cbcbb602604815158a49a000eeea9039c000ee5ac002589",
+   "firstInput": "ea944e93d9f567af8eecfaa02b6df3a585e411e57c2b429db0cec13ba9eb9a14",
+   "coinbase": false
+  },
+  "hex_hash": {
+   "name": "binary: 32 bytes of a hash",
+   "height": 978602,
+   "txid": "da103cf4927728b4bb4ff96736ed1bf5150a275e0074a07b9bf7150e78bd2ef2",
+   "vout": 1,
+   "script": "6a2044f5f755e6475efbfa36b2d5b1b54ca5de450d25a900b1ad394cf47074eec244",
+   "firstInput": "6b77e81e4bf9663f3b732299ae1c77e7aaf2f1d862639a6f3eac73cc2815939d",
+   "coinbase": false
+  }
+ }
+}

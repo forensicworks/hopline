@@ -398,3 +398,31 @@ test('the report says when the lists that name a wallet disagree, in the wallet\
   assert.doesNotMatch((await RP.build(modelOf(g, { known }))).html, /THE LISTS DISAGREE/, 'a model that does not say adds nothing');
   assert.doesNotMatch((await RP.build(modelOf(g, { known, disagree: () => '' }))).html, /THE LISTS DISAGREE/, 'and nor does an empty note');
 });
+
+test('an OP_RETURN output says what kind of payload it holds: its text, else the protocol or the readable parts, and always the start of its hex', () => {
+  const M = require('../public/js/hopline-model.js'), FXR = require('./fixtures/opreturn_real.json').outputs;
+  const g = new Graph();
+  const out = (script) => ({ scriptpubkey: script, scriptpubkey_type: 'op_return', value: 0 });
+  const t = tx(1, [[90, 0, 'me', 100000]], [['shop', 60000]], 1650000000);
+  t.vin[0].txid = FXR.counterparty_a.firstInput;
+  t.vout.push(out(FXR.runes.script), out(FXR.counterparty_a.script), out(FXR.parts_hemi.script), out('6a0b68656c6c6f20776f726c64'), out(FXR.hex_hash.script));
+  g.addTx(t);
+  const render = (over) => { const model = modelOf(g, over); return RP.render(model, RP.evidenceText(model.evidence), 'a'.repeat(64)); };
+  const dataLabel = (n) => M.dataLabel(M.dataOf(n));
+  const html = render({ dataLabel });
+  const hex = (script) => M.decodeOpReturn(script).hex.slice(0, 40);
+  assert.ok(html.includes('OP_RETURN Runes runestone (not decoded) · ' + hex(FXR.runes.script)), 'a protocol, then the start of the data');
+  assert.ok(html.includes('OP_RETURN Counterparty message (not decoded) · ' + hex(FXR.counterparty_a.script)));
+  assert.ok(html.includes('OP_RETURN readable parts: “HEMI” · ' + hex(FXR.parts_hemi.script)), 'readable parts, then the start of the data');
+  assert.ok(html.includes('OP_RETURN hello world<'), 'text is as it was');
+  assert.ok(html.includes('OP_RETURN ' + hex(FXR.hex_hash.script) + '<'), 'binary is its hex');
+  assert.ok(!html.includes('hello world ·'));
+  const plain = render({});
+  assert.ok(plain.includes('OP_RETURN ' + hex(FXR.runes.script) + '<') && !plain.includes('not decoded'), 'a model that does not say what a payload is gives the hex, as before');
+  const hostile = new Graph(); hostile.addTx(tx(2, [[90, 0, 'me', 100000]], [['shop', 60000]], 1650000000));
+  hostile.upsertNode({ id: ID.data(tid(2), 5), type: 'data', txid: tid(2), vout: 5, dataHex: 'ab', dataText: '', dataProtocol: 'constructor', dataParts: ['<script>x()</script>'] });
+  hostile.upsertEdge({ id: ID.edgeOut(tid(2), 5), source: ID.tx(tid(2)), target: ID.data(tid(2), 5), kind: 'out', txid: tid(2), vout: 5, amount: 0, time: 1650000000 });
+  const bad = (() => { const model = modelOf(hostile, { dataLabel }); return RP.render(model, RP.evidenceText(model.evidence), 'a'.repeat(64)); })();
+  assert.ok(bad.includes('OP_RETURN readable parts: “&lt;script&gt;x()&lt;/script&gt;”'), 'what a file says is text in the report, and its protocol name is not taken');
+  assert.ok(!bad.includes('<script>x()'));
+});

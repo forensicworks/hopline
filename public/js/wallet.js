@@ -205,7 +205,7 @@
     list.forEach(function (x) {
       var who;
       if (x.coinbase) who = el('span', { 'class': 'who', text: 'Newly minted coins (coinbase)' });
-      else if (!x.address) who = el('span', { 'class': 'who' }, [x.data ? 'OP_RETURN' + (x.data.text ? ' “' + x.data.text + '”' : x.data.hex ? ' ' + x.data.hex.slice(0, 40) + (x.data.hex.length > 40 ? '…' : '') : '') : 'Output without an address']);
+      else if (!x.address) who = el('span', { 'class': 'who' }, [x.data ? 'OP_RETURN' + (x.data.text ? ' “' + x.data.text + '”' : x.data.label || x.data.hex ? ' ' + (x.data.label ? x.data.label + (x.data.hex ? ' · ' : '') : '') + x.data.hex.slice(0, 40) + (x.data.hex.length > 40 ? '…' : '') : '') : 'Output without an address']);
       else if (x.self) who = el('span', { 'class': 'who' }, [el('span', { 'class': 'you', text: 'this wallet' }), ' ', el('span', { 'class': 'mono', text: x.address })]);
       else who = el('span', { 'class': 'who' }, [x.label ? el('span', { 'class': 'lbl', title: nameTip({ label: x.label, pack: x.pack }), text: x.label + ' ' }) : null, el('a', { 'class': 'mono', href: walletHref(x.address), text: x.address })]);
       col.appendChild(el('div', { 'class': 'line' + (x.self ? ' self' : '') }, [who, x.coinbase ? null : amtEl(x.value, time, 'amt ' + kind)]));

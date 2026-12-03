@@ -784,7 +784,7 @@
       else if (n.label) text = n.label;
       else if (known) text = known.label;
       else if (self.selected.has(id) || id === self.hover.node || d.labelAll || (d.showLabels && v.k >= 0.9)) {
-        text = n.type === 'tx' ? Style.shortId(n.txid, 5) : n.type === 'addr' ? Style.shortId(n.address, 6) : n.type === 'coinbase' ? 'coinbase' : n.type === 'data' ? (n.dataText ? '“' + n.dataText.slice(0, 18) + '”' : 'OP_RETURN') : 'non-standard';
+        text = n.type === 'tx' ? Style.shortId(n.txid, 5) : n.type === 'addr' ? Style.shortId(n.address, 6) : n.type === 'coinbase' ? 'coinbase' : n.type === 'data' ? (n.dataText ? '“' + Array.from(n.dataText).slice(0, 18).join('') + '”' : (Style.dataShort(n.dataProtocol) || 'OP_RETURN')) : 'non-standard';
       }
       var note = d.nodeNote ? d.nodeNote(n) : '';
       if (text && !dimmed) labels.push({ text: text, sub: note, x: P.x, y: P.y + r + rx + 12, strong: !!(n.label || known), sel: self.selected.has(id), id: id, px: P.x, py: P.y });
@@ -833,7 +833,7 @@
     });
     ctx.font = '11px Calibri, Arial, sans-serif';
     labels.forEach(function (l) {
-      var t = l.text.length > 34 ? l.text.slice(0, 33) + '…' : l.text;
+      var cs = Array.from(l.text), t = cs.length > 34 ? cs.slice(0, 33).join('') + '…' : l.text;                 // by characters, not UTF-16 units: half of an emoji is no character
       if (fp) { var lw = ctx.measureText(t).width; grow(l.id, l.px, l.py, l.x - lw / 2 - 2, l.y - 10, l.x + lw / 2 + 2, l.y + (l.sub ? 14 : 3)); }
       ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(28,20,29,0.9)'; ctx.strokeText(t, l.x, l.y);
       ctx.fillStyle = l.strong ? th.accent : th.text; ctx.fillText(t, l.x, l.y);

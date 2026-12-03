@@ -178,7 +178,8 @@
     }).join(' | ');
   }
   var JSON_ABOUT = 'Who said it. ANALYST (entered by the person who made this file): nodes[].label, note, tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): provenance.wallets and nodes[].ext. '
-    + 'Hopline\'s own guesses (patterns, clusters, likely change) are not stored in this file. Everything else is on-chain data or arithmetic on it.';
+    + 'Hopline\'s own guesses (patterns, clusters, likely change) are not stored in this file. Everything else is on-chain data or arithmetic on it; '
+    + 'nodes[].dataProtocol and dataParts are Hopline\'s reading of an OP_RETURN by fixed rules (a protocol is named by its marker and is not checked against that protocol\'s own ledger).';
   /**
    * What the lists say about the wallets in a JSON file, apart from the analyst's own label, tag and note: { about, generator, lists: [...], wallets: { address: [{ list, label, category, url, note, licence, attribution,
    * asOf, sanctions }] } } with every claim of every list that names the wallet. null without `sources` (a file made by the wallet page, which looks nothing up).
@@ -200,10 +201,14 @@
     return { about: JSON_ABOUT, generator: meta.generator || '', lists: listsUsed(nodes, sources), wallets: wallets };
   }
 
+  /** What kind of OP_RETURN payload a data vertex holds when Hopline recognised its protocol (Runes, Counterparty, Open Assets, a witness commitment), and its readable parts: both are what the sender wrote, not what Hopline decoded. */
+  function protocolText(n) { var p = Model.protocolInfo(n.dataProtocol); return p ? p.name : ''; }
+  function partsText(n) { return (Model.dataOf(n).parts || []).join(' | '); }
+
   var NODE_COLS = ['id', 'type', 'label', 'note', 'address', 'txid', 'vout', 'script_type', 'time_unix', 'time_utc', 'height', 'confirmed',
                    'first_seen_unix', 'last_seen_unix', 'received_sat', 'sent_sat', 'degree', 'op_return_text', 'op_return_hex',
                    'tag', 'color', 'shape', 'ext_arkham_name', 'ext_arkham_type', 'ext_arkham_label',
-                   'patterns', 'cluster', 'cluster_size', 'excluded_from_clustering', 'data_source', 'retrieved_unix', 'retrieved_utc', 'version', 'locktime', 'balance_sat', 'balance_pending_sat', 'balance_as_of_utc', 'ext_lookups',
+                   'patterns', 'cluster', 'cluster_size', 'excluded_from_clustering', 'data_source', 'retrieved_unix', 'retrieved_utc', 'version', 'locktime', 'balance_sat', 'balance_pending_sat', 'balance_as_of_utc', 'ext_lookups', 'op_return_protocol', 'op_return_parts',
                    'src_pack', 'src_label', 'src_category', 'src_url', 'src_note', 'src_licence', 'src_attribution', 'src_as_of', 'src_sanctions', 'src_count', 'src_all'];
   /** The columns that say what a public list or a built-in list says about a wallet (src_*): not your label, tag or note (label, note, tag), and not a guess of Hopline's (patterns, cluster, likely_change). */
   var SRC_COLS = NODE_COLS.filter(function (c) { return c.indexOf('src_') === 0; });
@@ -239,7 +244,7 @@
                         cell(n.tag), cell(n.color), cell(n.shape), cell(ark.name), cell(ark.type), cell(ark.label),
                         cell(an.patterns), cell(an.cluster), cell(an.clusterSize), cell(n.noCluster === true ? 'true' : ''),
                         cell(n.source), cell(n.fetchedAt), cell(n.fetchedAt != null ? Style.fmtTimeFull(n.fetchedAt) : ''), cell(n.version), cell(n.locktime),
-                        cell(bal ? bal.confirmed : ''), cell(bal ? bal.pending : ''), cell(bal && n.statsAt != null ? Style.fmtTimeFull(n.statsAt) : ''), cell(lookupsText(n)),
+                        cell(bal ? bal.confirmed : ''), cell(bal ? bal.pending : ''), cell(bal && n.statsAt != null ? Style.fmtTimeFull(n.statsAt) : ''), cell(lookupsText(n)), cell(protocolText(n)), cell(partsText(n)),
                         cell(src.pack), cell(src.label), cell(src.category), cell(src.url), cell(src.note), cell(src.licence), cell(src.attribution), cell(src.asOf), cell(src.sanctions ? 'true' : ''), cell(src.count, true), cell(src.all)]));
       });
     }
@@ -294,13 +299,14 @@
   var G_NODE = [['label', 'string'], ['type', 'string'], ['note', 'string'], ['address', 'string'], ['txid', 'string'], ['script_type', 'string'],
                 ['time', 'long'], ['time_utc', 'string'], ['received', 'long'], ['sent', 'long'], ['degree', 'int'], ['op_return_text', 'string'],
                 ['tag', 'string'], ['color', 'string'], ['shape', 'string'], ['ext_arkham_name', 'string'], ['ext_arkham_type', 'string'],
-                ['patterns', 'string'], ['cluster', 'string'], ['cluster_size', 'int'], ['excluded_from_clustering', 'boolean'], ['balance', 'long'], ['ext_lookups', 'string'],
+                ['patterns', 'string'], ['cluster', 'string'], ['cluster_size', 'int'], ['excluded_from_clustering', 'boolean'], ['balance', 'long'], ['ext_lookups', 'string'], ['op_return_protocol', 'string'], ['op_return_parts', 'string'],
                 ['src_pack', 'string'], ['src_label', 'string'], ['src_category', 'string'], ['src_url', 'string'], ['src_note', 'string'], ['src_licence', 'string'], ['src_attribution', 'string'],
                 ['src_as_of', 'string'], ['src_sanctions', 'boolean'], ['src_count', 'int'], ['src_all', 'string']];
   /** What a GraphML file says about itself (graph attributes, which Gephi shows apart, and NetworkX and yEd read): when, by what, from where, and which lists its src_* attributes came from. */
   var G_GRAPH = [['exported_utc', 'string'], ['generator', 'string'], ['data_source', 'string'], ['field_groups', 'string'], ['sources_used', 'string']];
   var FIELD_GROUPS = 'Who said it. ANALYST (entered by the person who made this file): label, note, tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): src_* and ext_*. '
-    + 'HOPLINE INFERENCE (guesses from the chain, not facts): patterns, cluster, cluster_size, excluded_from_clustering, likely_change. Everything else is on-chain data or arithmetic on it.';
+    + 'HOPLINE INFERENCE (guesses from the chain, not facts): patterns, cluster, cluster_size, excluded_from_clustering, likely_change. Everything else is on-chain data or arithmetic on it; '
+    + 'op_return_protocol and op_return_parts are Hopline\'s reading of an OP_RETURN by fixed rules (a protocol is named by its marker and is not checked against that protocol\'s own ledger).';
   var G_EDGE = [['kind', 'string'], ['txid', 'string'], ['amount', 'long'], ['amount_btc', 'string'], ['time', 'long'], ['time_utc', 'string'], ['spent', 'boolean'],
                 ['fiat_value', 'double'], ['fiat_currency', 'string'], ['fiat_price_per_btc', 'double'], ['fiat_basis', 'string'], ['likely_change', 'string']];
 
@@ -331,7 +337,7 @@
       if (n.ext && n.ext.arkham) { data('n_', 'ext_arkham_name', n.ext.arkham.name || n.ext.arkham.label); data('n_', 'ext_arkham_type', n.ext.arkham.type); }
       var an = opts.analysis ? opts.analysis.node(n) : {}, bal = Model.balanceOf(n), src = srcOf(n, opts.sources);
       if (bal) data('n_', 'balance', bal.confirmed);
-      data('n_', 'ext_lookups', lookupsText(n));
+      data('n_', 'ext_lookups', lookupsText(n)); data('n_', 'op_return_protocol', protocolText(n)); data('n_', 'op_return_parts', partsText(n));
       data('n_', 'src_pack', src.pack); data('n_', 'src_label', src.label); data('n_', 'src_category', src.category); data('n_', 'src_url', src.url); data('n_', 'src_note', src.note);
       data('n_', 'src_licence', src.licence); data('n_', 'src_attribution', src.attribution); data('n_', 'src_as_of', src.asOf); if (src.sanctions) data('n_', 'src_sanctions', true); data('n_', 'src_count', src.count); data('n_', 'src_all', src.all);
       data('n_', 'patterns', an.patterns); data('n_', 'cluster', an.cluster); data('n_', 'cluster_size', an.clusterSize); if (n.noCluster === true) data('n_', 'excluded_from_clustering', true);
