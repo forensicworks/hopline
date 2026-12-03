@@ -47,10 +47,11 @@
     'Common-input clusters join addresses spent together; a CoinJoin, a PayJoin, a shared custodial wallet or a multisig breaks that assumption.',
     'In a hand-off row, serviceWallet is the service\'s own wallet and trailWallet is the wallet on the trail\'s side of the hand-off (the one that paid a deposit, or received a withdrawal): never call trailWallet a service wallet. startingPoints, when there are several, are the places the investigator began the trail from, often one for each case.',
     'A name or label on a wallet is somebody\'s claim, not a fact. Its source is named where it is known.',
+    'When a wallet has known.listsDisagree, the lists that name it do not agree (on what kind of service it is, or on its name): say so, name the lists, and do not pick one of them as the truth.',
     'Only what was loaded is analysed: a transaction that was not loaded is not in the evidence, so absence here is not absence on the chain.',
     'A service hand-off is where money that was traced met a wallet a list names as a service (an exchange, for example), found by following each coin to the transaction that spent it; a missing hand-off or a trail that is still open only means none was found in what was loaded. A hand-off whose kind is "named" is not a service but a wallet a sanctions or ransomware list names, which the trail passes through.'
   ];
-  var UNTRUSTED = ['wallets[].label', 'wallets[].tag', 'wallets[].note', 'wallets[].known.name', 'wallets[].known.category', 'wallets[].known.source', 'wallets[].known.licence', 'wallets[].known.attribution', 'wallets[].known.asOf', 'wallets[].known.url', 'trace.referenceName', 'trace.handoffs[].service', 'trace.openEnds.next.named[].label', 'trace.openEnds.prev.named[].label', 'timing.habits.groups[].label', 'timing.firstSeen.rows[].relay'];
+  var UNTRUSTED = ['wallets[].label', 'wallets[].tag', 'wallets[].note', 'wallets[].known.name', 'wallets[].known.category', 'wallets[].known.listsDisagree', 'wallets[].known.source', 'wallets[].known.licence', 'wallets[].known.attribution', 'wallets[].known.asOf', 'wallets[].known.url', 'trace.referenceName', 'trace.handoffs[].service', 'trace.openEnds.next.named[].label', 'trace.openEnds.prev.named[].label', 'timing.habits.groups[].label', 'timing.firstSeen.rows[].relay'];
 
   // ---- small helpers ----------------------------------------------------------------------------
   // control characters, line and paragraph separators, zero-width and direction-changing characters (built from code points so the file holds no invisible characters)
@@ -71,6 +72,7 @@
     if (k.asOf) out.asOf = plainText(k.asOf, 40);
     if (k.url) out.url = plainText(k.url, 300);
     if (k.sanctions === true) out.sanctions = true;
+    if (k.listsDisagree) out.listsDisagree = plainText(k.listsDisagree, 600);                 // the lists that name it do not agree (what it is, or what it is called)
     if (Array.isArray(k.alsoListedAs) && k.alsoListedAs.length) out.alsoListedAs = k.alsoListedAs.slice(0, 5).map(function (x) { return plainText(x, 200); });
     return out;
   }

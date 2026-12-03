@@ -25,7 +25,7 @@ var fs = require('fs'), path = require('path');
 var JS = path.join(__dirname, '..', 'public', 'js');
 var IO = require(path.join(JS, 'hopline-io.js')), AN = require(path.join(JS, 'hopline-analysis.js')), DT = require(path.join(JS, 'hopline-detections.js')), AS = require(path.join(JS, 'hopline-assist.js'));
 var LB = require(path.join(JS, 'hopline-labels.js')), PK = require(path.join(JS, 'hopline-packs.js')), RT = require(path.join(JS, 'hopline-route.js')), TM = require(path.join(JS, 'hopline-timing.js'));
-var MD = require(path.join(JS, 'hopline-model.js'));
+var MD = require(path.join(JS, 'hopline-model.js')), TG = require(path.join(JS, 'hopline-tags.js'));
 
 function fail(msg, code) { process.stderr.write('hopline: ' + msg + '\n'); process.exit(code || 2); }
 
@@ -111,7 +111,8 @@ function load(args) {
   var knownFn = raw ? function (a) {
     var e = raw(a); if (!e) return null;
     var m = meta[e.pack] || {}, c = LB.claimsOf(e)[0] || {};
-    return Object.assign({}, e, { licence: m.licence || '', attribution: m.attribution || '', asOf: c.asOf || m.asOf || '', url: e.url || m.sourceUrl || '' });
+    var d = TG.disagreement(LB.claimsOf(e));
+    return Object.assign({}, e, { licence: m.licence || '', attribution: m.attribution || '', asOf: c.asOf || m.asOf || '', url: e.url || m.sourceUrl || '', listsDisagree: d ? d.text : '' });
   } : null;
   var sources = raw ? { claims: function (a) { return LB.claimsOf(raw(a)); }, packs: meta, meta: { generator: 'Hopline command line' } } : null;
   var an = AN.analyse(loaded.graph, { known: function (a) { var n = loaded.graph.nodes.get('addr:' + a); return !!(n && (n.label || n.tag)) || !!(knownFn && knownFn(a)); } });

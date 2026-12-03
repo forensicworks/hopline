@@ -497,6 +497,7 @@ body.canvas-full.full-side-open #side { transform: none; visibility: visible; tr
 .tag.danger { border-color: #ff4d4f; color: #ff9a9a; }
 .claims .hint b { color: var(--text); }
 .claims .claimnote { color: var(--dim); }
+.claims .conflict { color: #ffcf8a; margin: 4px 0 6px; }
 
 /* a key for your own server */
 #customAuthRow, #customPaceRow { margin-top: 4px; }

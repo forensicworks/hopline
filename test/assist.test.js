@@ -590,3 +590,17 @@ test('checkCitations: an id that is not close to anything, or equally close to t
   assert.deepEqual(As.checkCitations('To ' + a('payee') + 'g.', sets).near, [], 'a known id needs none');
   assert.deepEqual(As.checkCitations('Nothing cited.', sets).near, []);
 });
+
+test('summary: a wallet the lists disagree about carries the note, cleaned and capped, as untrusted text, and the model is told what to do with it', () => {
+  const s = scene();
+  const note = 'The lists disagree on what kind of service this is: Exchange (List A), Mixer / tumbler (List B).';
+  const known = (ad, text) => (ad === a('pay60') ? Object.assign({ name: 'Some Exchange', category: 'EXCH', source: 'List A' }, text === undefined ? {} : { listsDisagree: text }) : null);
+  const m = As.summary(s.g, An.analyse(s.g), { known: (ad) => known(ad, note + '\u0000' + 'x'.repeat(900)) });
+  const w = m.wallets.find((x) => x.address === a('pay60'));
+  assert.ok(w.known.listsDisagree.startsWith(note) && !w.known.listsDisagree.includes('\u0000') && w.known.listsDisagree.length === 600 && w.known.listsDisagree.endsWith('\u2026'), 'cleaned and capped');
+  assert.ok(m.untrustedFields.includes('wallets[].known.listsDisagree'), 'it holds the lists\' own words');
+  assert.ok(m.notes.some((n) => /known\.listsDisagree/.test(n) && /do not pick one of them as the truth/.test(n)), 'the rule for the model');
+  ['', undefined].forEach((t) => assert.equal('listsDisagree' in As.summary(s.g, An.analyse(s.g), { known: (ad) => known(ad, t) }).wallets.find((x) => x.address === a('pay60')).known, false, 'nothing to say: nothing added'));
+  const f = As.focus(s.g, An.analyse(s.g), a('pay60'), { known: (ad) => known(ad, note) });
+  assert.equal(f.known ? f.known.listsDisagree : (f.wallet || {}).known && f.wallet.known.listsDisagree, note, 'the focused wallet carries it too');
+});

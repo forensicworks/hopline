@@ -368,3 +368,18 @@ test('actions: the block in an answer is read, checked against the workspace and
   assert.equal(bad.code, 1); assert.match(bad.json().error, /not valid JSON/);
   assert.equal(run(['actions', FILE]).code, 2);
 });
+
+test('summary: a wallet that two packs name differently carries listsDisagree, and one they word alike does not', () => {
+  const ofac = fs.readFileSync(path.join(__dirname, '..', 'public', 'packs', 'ofac-sdn.js'), 'utf8'), found = [...ofac.matchAll(/^\{"address":"([^"]+)"/gm)].map((m) => m[1]), x = found[0], y = found[1];
+  const g = new Graph();
+  add(g, 63, [IN(250, 4, a('payer3'), 50000)], [OUT(x, 20000), OUT(y, 20000), OUT(a('chg3'), 9000)]);
+  const file = path.join(dir, 'dis-ws.json'); fs.writeFileSync(file, IO.toJson(g, {}));
+  const folder = path.join(dir, 'packs-dis'); fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'index.js'), 'window.HOPLINE_PACK_INDEX = [{"id":"p","name":"Pack P","file":"p.js","entries":2,"defaultOn":true},{"id":"q","name":"Pack Q","file":"q.js","entries":2,"defaultOn":true}];');
+  const pack = (id, a1, a2) => '(window.HOPLINE_PACKS = {})["' + id + '"] = ' + JSON.stringify({ labels: [{ address: x, label: a1, category: 'Exchange' }, { address: y, label: a2, category: 'Exchange' }] }) + ';';
+  fs.writeFileSync(path.join(folder, 'p.js'), pack('p', 'Huobi', 'Binance Hot Wallet')); fs.writeFileSync(path.join(folder, 'q.js'), pack('q', 'HTX', 'binance reserve wallets BTC'));
+  const w = run(['summary', file, '--packs', folder]).json().wallets;
+  assert.match(w.find((e) => e.address === x).known.listsDisagree, /^The lists name it differently: Huobi \(Pack P\), HTX \(Pack Q\)\./);
+  assert.equal('listsDisagree' in w.find((e) => e.address === y).known, false, 'one exchange worded two ways');
+  assert.ok(run(['prompt', file, '--task', 'triage', '--packs', folder]).out.includes('wallets[].known.listsDisagree'), 'the prompt tells the model it is untrusted text');
+});

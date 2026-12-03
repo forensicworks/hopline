@@ -107,6 +107,7 @@ footer { max-width: 1180px; margin: 0 auto; padding: 0 14px 24px; color: var(--d
 
 /* every list that names the wallet, and a sanctions listing */
 #claims { margin: 6px 0 10px; }
+#claims .conflict { color: #ffcf8a; margin: 4px 0 6px; }
 .claimrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid var(--line); }
 .claimrow .hint { flex: 1 1 100%; margin: 0; }
 .extlink { font-size: 13px; font-weight: 400; margin-left: 4px; white-space: nowrap; }

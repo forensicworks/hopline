@@ -72,6 +72,8 @@
     var k = model.known && n.address ? model.known(n.address) : null;
     if (k && k.label && k.label !== n.label) parts.push('known: ' + k.label + (k.pack ? ' (' + k.pack + ')' : ''));
     if (k) (k.alt || []).forEach(function (a) { parts.push('also listed as: ' + a); });
+    var dn = model.disagree && n.address ? model.disagree(n.address) : '';                       // the lists that name it do not agree
+    if (dn) parts.push('THE LISTS DISAGREE: ' + dn);
     if (k && k.sanctions) parts.push('ON A SANCTIONS LIST (as the pack says)');
     if (n.tag) parts.push('tag ' + n.tag);
     return parts.join(' · ');
