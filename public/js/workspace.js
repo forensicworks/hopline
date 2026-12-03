@@ -3578,6 +3578,8 @@
         var claims = LB.claimsOf(known);
         if (claims.length > 1) {                                                         // a wallet on two lists: every claim, with its own source, category and note
           var cl = el('div', { 'class': 'insp-section claims' }, [el('span', { 'class': 'lbl', text: 'Listed by ' + claims.length + ' sources' })]);
+          var dis = TG.disagreement(claims);                                             // the lists do not agree on what it is or what it is called: say so above the claims
+          if (dis) cl.appendChild(el('p', { 'class': 'hint conflict', text: dis.text }));
           claims.forEach(function (c) {
             var row = el('p', { 'class': 'hint' }, [el('b', { text: c.label }), ' · ' + (c.pack || 'built-in list') + (c.category ? ' · ' + c.category : '') + (c.sanctions ? ' · sanctions list' : '')]);
             if (c.note) row.appendChild(el('span', { 'class': 'claimnote', text: ' ' + c.note }));
@@ -4853,7 +4855,7 @@
   function assistKnown(a) {
     var k = KNOWN[a]; if (!k) return null;
     var c = LB.claimsOf(k)[0] || {}, m = packMeta()[k.pack] || {};                          // the first claim, and what its list says about itself
-    return { label: k.label, category: k.category, source: k.pack || k.source || 'built-in list', sanctions: k.sanctions === true, alsoListedAs: k.alt || [],
+    return { label: k.label, category: k.category, source: k.pack || k.source || 'built-in list', sanctions: k.sanctions === true, alsoListedAs: k.alt || [], listsDisagree: (TG.disagreement(LB.claimsOf(k)) || {}).text || '',
              licence: m.licence || '', attribution: m.attribution || '', asOf: c.asOf || m.asOf || '', url: k.url || m.sourceUrl || '' };
   }
   /** What to call a signing group in the timing block: the tags and labels of its wallets (the relay peers are left out of it). */
@@ -6584,7 +6586,7 @@
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
     var model = { title: title, preparedBy: by, generated: Date.now(), evidence: base, nodes: base.nodes, edges: base.edges,
                   analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
-                  dustSats: state.dustSats, known: function (a) { return KNOWN[a] || null; }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
+                  dustSats: state.dustSats, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
     return RP.build(model).then(function (r) {
       download('hopline-report-' + stamp() + '.html', r.html, 'text/html;charset=utf-8');

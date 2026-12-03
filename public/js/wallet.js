@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var A = HoplineApi, AD = HoplineAddress, S = HoplineStyle, W = HoplineWallet, LB = HoplineLabels, PK = HoplinePacks, PR = HoplinePrice, XT = HoplineExternal, IO = HoplineIO, RP = HoplineReport, AN = HoplineAnalysis;
+  var A = HoplineApi, AD = HoplineAddress, S = HoplineStyle, W = HoplineWallet, LB = HoplineLabels, TG = HoplineTags, PK = HoplinePacks, PR = HoplinePrice, XT = HoplineExternal, IO = HoplineIO, RP = HoplineReport, AN = HoplineAnalysis;
   var WT = HoplineWatch;
   var PREF_KEY = 'hopline.prefs.v1', PACKS_KEY = 'hopline.packs.v1', SESSION_KEY = 'hopline.workspace.v1', PAGE = 25, NL = String.fromCharCode(10);
 
@@ -140,6 +140,8 @@
     box.hidden = claims.length < 2;
     if (claims.length < 2) return;
     box.appendChild(el('span', { 'class': 'lbl', text: 'Listed by ' + claims.length + ' sources' }));
+    var dis = TG.disagreement(claims);                                                   // the lists do not agree on what it is or what it is called
+    if (dis) box.appendChild(el('p', { 'class': 'hint conflict', text: dis.text }));
     claims.forEach(function (c) {
       var row = el('div', { 'class': 'claimrow' }, [el('b', { text: c.label }), el('span', { 'class': 'chip dim', text: c.pack || 'built-in list' }), c.category ? el('span', { 'class': 'chip dim', text: c.category }) : null,
                                                     c.sanctions ? el('span', { 'class': 'chip bad', text: 'sanctions list' }) : null]);

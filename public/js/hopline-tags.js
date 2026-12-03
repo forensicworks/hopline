@@ -119,6 +119,61 @@
     return '';
   }
 
+  // ---- where the lists disagree --------------------------------------------------------------------------------
+  // Several lists can name one wallet. Hopline shows every claim and does not choose between them; this says when the claims do not agree, so that nobody reads the
+  // name that happens to be shown first as the answer. It is a note to open the sources, not a score of how far any list can be trusted.
+  var MAX_SHOWN = 4, MAX_LABEL_SHOWN = 40;
+  function cut(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function listOf(c) { return typeof c.pack === 'string' && c.pack ? c.pack : 'built-in list'; }
+  function addOnce(arr, v) { if (arr.indexOf(v) < 0) arr.push(v); }
+  var SEPARATORS = /[\s\u0000-/:-@[-`{-¿]+/;                  // spaces and ASCII (and Latin-1) punctuation: letters and digits of any script stay
+  // words that say what a wallet is for, not whose it is: 'Binance hot wallet' and 'binance reserve wallets BTC' are one name
+  var GENERIC = { hot: 1, cold: 1, wallet: 1, wallets: 1, reserve: 1, reserves: 1, btc: 1, bitcoin: 1, address: 1, addresses: 1, exchange: 1, pool: 1, mining: 1, miner: 1, miners: 1,
+                  service: 1, group: 1, deposit: 1, withdrawal: 1, main: 1, user: 1, users: 1, ltd: 1, inc: 1, llc: 1, the: 1, and: 1 };
+  /** A label as it can be compared: without the list's own prefix ('OFAC SDN: GARANTEX' -> 'GARANTEX'), as one run of lower-case letters and digits (sq) and as its words that name somebody (words: no generic word, no number, nothing shorter than 3). */
+  function nameOf(label) {
+    var text = String(label), rest = text.replace(/^[^:]{1,40}:\s*/, ''), core = rest || text, words = [];
+    core.toLowerCase().split(SEPARATORS).forEach(function (w) { if (w.length >= 3 && !/^[0-9]+$/.test(w) && !Object.prototype.hasOwnProperty.call(GENERIC, w)) words.push(w); });
+    return { sq: core.toLowerCase().replace(SEPARATORS, ''), words: words };
+  }
+  /** Do two labels (as nameOf gives them) name the same thing? One holds the other ('Binance' and 'Binance US'; a very short one has to be the same), or they share a word that names somebody. */
+  function sameName(a, b) {
+    if (a.sq === b.sq) return true;
+    var s = a.sq.length <= b.sq.length ? a.sq : b.sq, l = s === a.sq ? b.sq : a.sq;
+    if (s.length >= 3 && l.indexOf(s) >= 0) return true;
+    return a.words.some(function (w) { return b.words.indexOf(w) >= 0; });
+  }
+  function listNames(lists) { return lists.slice(0, MAX_SHOWN).map(function (l) { return cut(l, MAX_LABEL_SHOWN); }).join(', ') + (lists.length > MAX_SHOWN ? ' and ' + (lists.length - MAX_SHOWN) + ' more' : ''); }
+  function groupText(groups, name) { return groups.slice(0, MAX_SHOWN).map(function (g) { return cut(name(g), MAX_LABEL_SHOWN) + ' (' + listNames(g.lists) + ')'; }).join(', ') + (groups.length > MAX_SHOWN ? ' and ' + (groups.length - MAX_SHOWN) + ' more' : ''); }
+  /**
+   * Where the lists that name a wallet disagree: null when fewer than two lists name it or they agree, else { kinds, names, tag, text }.
+   * `claims` is what the lists say about the wallet, [{ label, pack, category, own }]; a claim with `own` is yours, not a list's, and is left out.
+   * kinds: the kinds of service the categories name when they are not all the same (an exchange and a mixer), [{ tag, name, lists }]. names: the labels when they are not
+   * all the same thing, [{ label, lists }]; labels that hold one another or share a word that names somebody ('Binance' and 'Binance hot wallet') are one name, labels that do not
+   * ('Huobi' and 'HTX') are two, which can be a rename or a parent company as well as a mistake. tag: the tag a tag set from the lists follows when the kinds differ (the first claim that
+   * names one, by the order the lists were loaded, not by trust) or ''. text: the note, in words, with the lists named.
+   */
+  function disagreement(claims) {
+    var list = (claims || []).filter(function (c) { return c && !c.own && typeof c.label === 'string' && c.label; });
+    var kinds = [], byTag = {}, names = [];
+    list.forEach(function (c) {
+      var t = fromCategory(c.category);
+      if (t) { var k = byTag[t]; if (!k) { k = byTag[t] = { tag: t, name: preset(t).name, lists: [] }; kinds.push(k); } addOnce(k.lists, listOf(c)); }
+      var me = nameOf(c.label), g = null;
+      names.forEach(function (n) { if (!g && n.keys.some(function (k) { return sameName(k, me); })) g = n; });
+      if (!g) { g = { label: c.label, lists: [], keys: [] }; names.push(g); }
+      addOnce(g.lists, listOf(c)); g.keys.push(me);
+    });
+    var kindsDiffer = kinds.length > 1, namesDiffer = names.length > 1;
+    if (!kindsDiffer && !namesDiffer) return null;
+    var out = [], tag = kindsDiffer ? fromClaims(list) : '';
+    if (kindsDiffer) out.push('The lists disagree on what kind of service this is: ' + groupText(kinds, function (k) { return k.name; }) + '.');
+    if (namesDiffer) out.push((kindsDiffer ? 'They also name it differently: ' : 'The lists name it differently: ') + groupText(names, function (n) { return n.label; }) + '.' + (kindsDiffer ? '' : ' That can be one owner under two names (a rename, a parent company) or a mistake in one list.'));
+    if (tag) out.push('A tag set from the lists follows the first of them (' + preset(tag).name + '), by the order the lists were loaded, not by how far each can be trusted.');
+    out.push('Hopline shows every claim and does not choose between them: open each source.');
+    return { kinds: kinds.map(function (k) { return { tag: k.tag, name: k.name, lists: k.lists.slice() }; }), names: names.map(function (n) { return { label: n.label, lists: n.lists.slice() }; }), tag: tag, text: out.join(' ') };
+  }
+
   /**
    * Is the tag on this vertex the one the lists give it and nothing more: the tag a known entry's claims name, with the preset's own colour and shape? Then it says nothing
    * the lists did not say, so it is not something you wrote (it is left out of your own labels, and the list's name, not the tag, stays the wallet's name).
@@ -130,5 +185,5 @@
     return !!p && node.tag === t && (!node.color || node.color === p.color) && (!node.shape || node.shape === p.shape);
   }
 
-  return { SHAPES: SHAPES, PRESETS: PRESETS, COLORS: COLORS, preset: preset, cleanTag: cleanTag, cleanColor: cleanColor, cleanShape: cleanShape, apply: apply, sanitize: sanitize, resolve: resolve, summarise: summarise, fromCategory: fromCategory, fromClaims: fromClaims, isFromLists: isFromLists };
+  return { SHAPES: SHAPES, PRESETS: PRESETS, COLORS: COLORS, preset: preset, cleanTag: cleanTag, cleanColor: cleanColor, cleanShape: cleanShape, apply: apply, sanitize: sanitize, resolve: resolve, summarise: summarise, fromCategory: fromCategory, fromClaims: fromClaims, isFromLists: isFromLists, disagreement: disagreement };
 }));

@@ -386,3 +386,15 @@ test('report: where the money is now has a table that says whether the numbers a
   const plain = html.replace(/<script type="application\/json"[\s\S]*$/, '');
   assert.ok(!/<b>x<\/b>|<i>Mine<\/i>/.test(plain), 'nothing from outside is HTML');
 });
+
+test('the report says when the lists that name a wallet disagree, in the wallet\'s name, with the lists\' own words escaped', async () => {
+  const g = sample();
+  const known = (a) => (a === 'shop' ? { label: 'Acme Exchange', pack: 'List one', category: 'EXCH' } : null);
+  const r = await RP.build(modelOf(g, { known, disagree: (a) => (a === 'shop' ? 'The lists <i>disagree</i> on what kind of service this is.' : '') }));
+  assert.match(r.html, /THE LISTS DISAGREE: The lists &lt;i&gt;disagree&lt;\/i&gt; on what kind of service this is\./);
+  assert.doesNotMatch(r.html, /<i>disagree<\/i>/, 'text from a list never becomes markup');
+  assert.equal((r.html.match(/THE LISTS DISAGREE/g) || []).length, (r.html.match(/known: Acme Exchange/g) || []).length, 'wherever that wallet is named, and nowhere else');
+  assert.ok(r.html.includes('known: Acme Exchange'));
+  assert.doesNotMatch((await RP.build(modelOf(g, { known }))).html, /THE LISTS DISAGREE/, 'a model that does not say adds nothing');
+  assert.doesNotMatch((await RP.build(modelOf(g, { known, disagree: () => '' }))).html, /THE LISTS DISAGREE/, 'and nor does an empty note');
+});
