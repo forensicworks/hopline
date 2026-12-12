@@ -426,3 +426,40 @@ test('an OP_RETURN output says what kind of payload it holds: its text, else the
   assert.ok(bad.includes('OP_RETURN readable parts: “&lt;script&gt;x()&lt;/script&gt;”'), 'what a file says is text in the report, and its protocol name is not taken');
   assert.ok(!bad.includes('<script>x()'));
 });
+
+test('report: past the mixed spends is a range for each coin, says what the range is, and escapes everything', () => {
+  const place = (count, lo, hi, wallets) => ({ count, lo, hi, wallets: wallets || [], walletCount: (wallets || []).length });
+  const none = place(0, 0, 0);
+  const beyond = (over) => Object.assign({ trail: 6000000, txs: 2, truncated: false, fees: { lo: 0, hi: 1500 }, resting: none, unchecked: place(2, 5000000, 5900000, [{ address: 'bc1qdeep', name: '<i>Deep</i>', amount: 6100000, lo: 5000000, hi: 5900000, count: 2, readAt: null }]),
+                                           movedOn: place(1, 0, 4000, [{ address: 'bc1qaway', name: '', amount: 90000, lo: 0, hi: 4000, count: 1, readAt: null }]), named: none, gap: { count: 0, lo: 0, hi: 0 }, stopped: { count: 0, txids: [] } }, over);
+  const money = (b) => ({ refs: ['THREAT'], received: 6000000, coins: 4, txs: 2, fees: 2500, resting: { count: 0, sats: 0, wallets: [], walletCount: 0 }, unchecked: { count: 0, sats: 0, wallets: [], walletCount: 0 }, movedOn: { count: 0, sats: 0, wallets: [], walletCount: 0 }, named: { count: 0, sats: 0, wallets: [], walletCount: 0 },
+                           mixed: { count: 1, sats: 6000000, foreign: 400000, txids: ['ab'.repeat(32)] }, gap: { count: 0, sats: 0 }, beyond: b, sum: 6002500, off: 0, closes: true, truncated: false });
+  const render = (b) => { const m = modelOf(sample(), { money: money(b) }); return RP.render(m, RP.evidenceText(m.evidence), 'a'.repeat(64)); };
+  const html = render(beyond());
+  assert.ok(html.includes('<h3>Past the mixed spends</h3>') && html.includes('0.06000000 BTC of these coins went into the mixed spends above'));
+  assert.ok(html.includes('Could be (least to most)') && html.includes('0.05000000 to 0.05900000 BTC') && html.includes('bc1qdeep'), 'a coin is shown as the least and the most it can be');
+  assert.ok(html.includes('Not checked') && html.includes('Moved on, not followed') && !html.includes('Named wallets') && html.includes('Fees on the way'), 'a place with nothing in it is left out');
+  assert.ok(html.includes('It is a range, not a share, and not a finding about who holds the money.'));
+  assert.ok(html.includes('The part headed <i>Past the mixed spends</i> carries on as a range for each coin'), 'the method says what the range is');
+  assert.ok(!/<i>Deep<\/i>/.test(html.replace(/<script type="application\/json"[\s\S]*$/, '')), 'a name from outside is text, not HTML');
+  assert.ok(render(beyond({ stopped: { count: 1, txids: ['cd'.repeat(32)] } })).includes('Not carried through 1 CoinJoin-like transaction'));
+  assert.ok(render(beyond({ truncated: true })).includes('The trail was cut short, so this is not all of it.'));
+  assert.ok(!render(null).includes('Past the mixed spends'), 'without a bracket there is no such part');
+  assert.ok(!render(beyond({ txs: 0 })).includes('<h3>Past the mixed spends</h3>'), 'a bracket that went through nothing is not shown');
+  assert.ok(!render(null).includes('carries on as a range for each coin'), 'and the method does not claim it');
+});
+
+test('report: the labelled wallets and the hand-offs say what each name rests on, and a name with nothing behind it says so', async () => {
+  const g = sample(); g.nodes.get(ID.addr('me')).tag = 'THREAT'; g.nodes.get(ID.addr('me')).basis = 'Court filing <b>12</b>';
+  const nb = (n) => (n.address === 'me' ? { text: 'analyst: Court filing <b>12</b>', gap: false } : { text: 'Built-in list: no source or date recorded', gap: true });
+  const r = await RP.build(modelOf(g, { known: (a) => (a === 'shop' ? { label: 'Acme Exchange', pack: '', category: 'EXCH' } : null), nameBasis: nb }));
+  assert.match(r.html, /<th>What the name rests on<\/th>/);
+  assert.match(r.html, /analyst: Court filing &lt;b&gt;12&lt;\/b&gt;/); assert.ok(!/analyst: Court filing <b>/.test(r.html.replace(/<script type="application\/json"[\s\S]*$/, '')));
+  assert.match(r.html, /<td class="gap">Built-in list: no source or date recorded<\/td>/, 'a gap is marked');
+  assert.match(r.html, /a name with <i>no basis recorded<\/i>/);
+  const plain = await RP.build(modelOf(g, { known: () => null }));
+  assert.ok(!plain.html.includes('What the name rests on'), 'a model with no way to tell has no such column');
+  const model = modelOf(sample(), { trace: Object.assign(traceModel(), { handoffs: [{ dir: 'deposit', service: 'Svc', address: 'bc1qsvc', txid: tid(1), time: 1650000000, amount: 60000, outputs: 1, walletAddress: null, depth: 1, nameBasis: 'Built-in list: no source or date recorded' }] }) });
+  const html = RP.render(model, RP.evidenceText(model.evidence), 'a'.repeat(64));
+  assert.ok(html.includes('<th>What the name rests on</th></tr>') && html.includes('<td>Built-in list: no source or date recorded</td></tr>'), 'the hand-off row carries it');
+});

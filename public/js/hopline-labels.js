@@ -251,8 +251,13 @@
     return out;
   }
 
-  /** One claim of a known entry as plain data: { label, pack ('' is the built-in list), category, url, note, sanctions }. */
-  function claimOf(k) { return { label: k.label, pack: k.pack || '', category: k.category || '', url: k.url || '', note: k.note || '', sanctions: k.sanctions === true }; }
+  /** One claim of a known entry as plain data: { label, pack ('' is the built-in list), category, url, note, sanctions, and source and asOf when the entry says where it comes from and when }. */
+  function claimOf(k) {
+    var c = { label: k.label, pack: k.pack || '', category: k.category || '', url: k.url || '', note: k.note || '', sanctions: k.sanctions === true };
+    if (typeof k.source === 'string' && k.source) c.source = k.source.slice(0, 200);                // an entry of the built-in list may say where it comes from and when ('asOf': YYYY-MM-DD)
+    if (typeof k.asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(k.asOf)) c.asOf = k.asOf;
+    return c;
+  }
   /** Every claim a wallet has, first the one that names it, then the others (at least one for any known entry). */
   function claimsOf(k) { return k ? (k.claims && k.claims.length ? k.claims : [claimOf(k)]) : []; }
 

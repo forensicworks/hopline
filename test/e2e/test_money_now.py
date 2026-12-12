@@ -153,3 +153,58 @@ def test_asking_again_with_the_same_answer_shows_when_the_spends_were_read_this_
     assert tpage.evaluate("() => window.__hopline.state.graph.nodes.size + '/' + window.__hopline.state.graph.edges.size") == size, "nothing was added: the answer is the same, only the time it was read has changed"
     second = row_title(tpage, "c")
     assert second != first and " · read 20" in second, (first, second)
+
+
+def mixed_scene(page, mock, **kw):
+    """The last transaction spends a's coin (30,000) together with 20,000 sat from elsewhere and pays 48,500 to c (1,500 sat fee)."""
+    scene(page, mock, tx3_ins=[IN(2, 0, "a", 30000), IN(91, 0, "z", 20000)], outs3=[OUT("c", 48500)], unread=False, **kw)
+
+
+def test_past_a_mixed_spend_each_coin_is_a_range_and_the_exact_numbers_are_as_they_were(tpage, mock):
+    mixed_scene(tpage, mock)
+    t = findings(tpage)
+    assert "Mixed with other money: 1 transaction spent 0.00030000 BTC of these coins together with 0.00020000 BTC from others." in t, t
+    assert "Resting · 1 coin in 1 wallet" in t and "everything that was received is accounted for" in t, "the exact ledger is untouched"
+    assert "Past the mixed spends".lower() in t.lower()
+    flat = t.replace("\n", " ")
+    assert "0.00030000 BTC of these coins went into the mixed spends above" in flat
+    assert "the least and the most of it that can be this money" in flat and "It is a range, not a share" in flat
+    assert "Could be resting · 1 coin in 1 wallet" in flat and "0.00028500 to 0.00030000 BTC" in flat, flat
+    assert "Past the mixed spends the fees are 0.00000000 to 0.00001500 BTC (1 transaction followed)." in flat, flat
+
+
+def test_the_range_of_a_coin_is_in_the_wallet_row_with_what_it_holds_in_all(tpage, mock):
+    mixed_scene(tpage, mock)
+    title = tpage.locator("#anFindings .linkrow[title*='" + addr("c") + "']").first.get_attribute("title")
+    assert "holds 0.00048500 BTC in all" in title, title
+    row = tpage.locator("#anFindings .linkrow[title*='" + addr("c") + "']").first.inner_text()
+    assert "0.00028500 to 0.00030000 BTC" in row.replace("\n", " "), row
+
+
+def test_a_coin_past_the_mixed_spend_that_nobody_asked_about_can_be_checked_with_the_others(tpage, mock):
+    scene(tpage, mock, tx3_ins=[IN(2, 0, "a", 30000), IN(91, 0, "z", 20000)], outs3=[OUT("c", 48500)], unread=True)
+    t = findings(tpage).replace("\n", " ")
+    assert "Could be not checked · 1 coin in 1 wallet" in t, t
+    assert tpage.inner_text("#btnMoneyCheck") == "Check 1 coin (1 request)", "the coin past the mixed spend counts with the ones asked about"
+    del mock.fail["/tx/" + tid(3) + "/outspends"]
+    mock.requests.clear()
+    tpage.click("#btnMoneyCheck")
+    tpage.wait_for_function("() => /Resting now/.test(document.getElementById('toast').textContent)", timeout=15000); idle(tpage); settle(tpage)
+    assert [p for _, p in mock.requests if p.endswith("/outspends")] == ["/tx/%s/outspends" % tid(3)]
+    t = findings(tpage).replace("\n", " ")
+    assert "Could be resting · 1 coin in 1 wallet" in t and "Could be not checked" not in t, t
+
+
+def test_the_report_has_past_the_mixed_spends_with_the_range_and_a_line_in_the_method(tpage, mock, tmp_path):
+    mixed_scene(tpage, mock)
+    html = report_html(tpage, tmp_path, False)
+    assert "<h3>Past the mixed spends</h3>" in html and "0.00030000 BTC of these coins went into the mixed spends above" in html
+    assert "Could be (least to most)" in html and "0.00028500 to 0.00030000 BTC" in html and addr("c") in html
+    assert "The part headed <i>Past the mixed spends</i> carries on as a range for each coin" in html
+    assert "It is a range, not a share, and not a finding about who holds the money." in html
+
+
+def test_with_no_mixed_spend_there_is_no_range_part(tpage, mock, tmp_path):
+    scene(tpage, mock)
+    assert "Past the mixed spends".lower() not in findings(tpage).lower()
+    assert "Past the mixed spends" not in report_html(tpage, tmp_path, False)

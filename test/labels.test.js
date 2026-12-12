@@ -238,3 +238,14 @@ test('fromGraph can leave out a tag that is not yours', () => {
   const own = Labels.fromGraph(g, (n) => (n.tag === 'EXCH' ? '' : n.tag));
   assert.deepEqual(own.map((e) => e.category), ['THREAT']);
 });
+
+test('claimsOf: an entry of the built-in list that says where it comes from and when keeps both, and one that does not has neither', () => {
+  const LB = require('../public/js/hopline-labels.js');
+  const plain = LB.claimsOf({ label: 'Some exchange', category: 'Exchange' })[0];
+  assert.equal('source' in plain, false); assert.equal('asOf' in plain, false);
+  const dated = LB.claimsOf({ label: 'Some exchange', source: 'the exchange\'s own page', asOf: '2026-01-05' })[0];
+  assert.deepEqual([dated.source, dated.asOf], ['the exchange\'s own page', '2026-01-05']);
+  const odd = LB.claimsOf({ label: 'x', source: 5, asOf: 'last week' })[0];
+  assert.equal('source' in odd, false); assert.equal('asOf' in odd, false, 'only a date is kept as a date');
+  assert.equal(LB.claimsOf({ label: 'x', source: 'y'.repeat(500) })[0].source.length, 200, 'and a source is a few words');
+});

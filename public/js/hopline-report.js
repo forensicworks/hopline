@@ -60,7 +60,7 @@
 
   var CSS = 'body{font:14px/1.45 Calibri,Arial,sans-serif;color:#1b1b1f;max-width:1100px;margin:24px auto;padding:0 16px}h1{margin:0 0 4px;font-size:26px}h2{margin:28px 0 8px;font-size:19px;border-bottom:2px solid #1b1b1f;padding-bottom:3px}h3{margin:0;font-size:14px}'
     + '.meta,.hint{color:#555;font-size:12.5px}.notice{border:1px solid #c9a227;background:#fff8dc;padding:8px 12px;border-radius:6px;margin:12px 0;font-size:13px}'
-    + 'table{border-collapse:collapse;width:100%;font-size:12.5px;margin:6px 0}th,td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}th{background:#eee}td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}'
+    + 'table{border-collapse:collapse;width:100%;font-size:12.5px;margin:6px 0}th,td{border:1px solid #bbb;padding:3px 6px;text-align:left;vertical-align:top}th{background:#eee}td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.gap{background:#fff8dc}'
     + 'code{font:12px Consolas,monospace;overflow-wrap:anywhere}.tx{border:1px solid #888;border-radius:6px;margin:12px 0;padding:8px 10px;page-break-inside:avoid}.tx header{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:4px}'
     + '.chip{display:inline-block;border:1px solid #555;border-radius:10px;padding:0 7px;font-size:11.5px;font-weight:700;margin-right:4px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:700px){.cols{grid-template-columns:1fr}}'
     + '.chg{background:#fff1d6}.fp{font-size:12px;color:#444}.hash{font:13px Consolas,monospace;overflow-wrap:anywhere;background:#f1f1f1;padding:6px 8px;border-radius:4px}img.graph{max-width:100%;border:1px solid #888;background:#1c141d}'
@@ -288,9 +288,14 @@
     }
     var noted = wallets.filter(function (n) { return n.label || n.tag || n.note || (model.known && model.known(n.address)); });
     if (noted.length) {
-      h.push('<h3>Labelled wallets (' + noted.length + ')</h3><table><tr><th>Address</th><th>Name</th><th>Note</th></tr>');
-      noted.slice(0, MAX_WALLETS).forEach(function (n) { var k = model.known && model.known(n.address); h.push('<tr><td><code>' + esc(n.address) + '</code></td><td>' + esc(walletName(model, n)) + (k && k.category ? ' <span class="hint">[' + esc(k.category) + ']</span>' : '') + '</td><td>' + esc(n.note || (k && k.note) || '') + '</td></tr>'); });
-      h.push('</table>');
+      var withBasis = typeof model.nameBasis === 'function';
+      h.push('<h3>Labelled wallets (' + noted.length + ')</h3><table><tr><th>Address</th><th>Name</th><th>Note</th>' + (withBasis ? '<th>What the name rests on</th>' : '') + '</tr>');
+      noted.slice(0, MAX_WALLETS).forEach(function (n) {
+        var k = model.known && model.known(n.address), nb = withBasis ? model.nameBasis(n) : null;
+        h.push('<tr><td><code>' + esc(n.address) + '</code></td><td>' + esc(walletName(model, n)) + (k && k.category ? ' <span class="hint">[' + esc(k.category) + ']</span>' : '') + '</td><td>' + esc(n.note || (k && k.note) || '') + '</td>'
+          + (withBasis ? '<td' + (nb && nb.gap ? ' class="gap"' : '') + '>' + esc(nb ? nb.text : '') + '</td>' : '') + '</tr>');
+      });
+      h.push('</table>' + (withBasis ? '<p class="hint">A name is a claim. What it rests on is the basis the analyst wrote for it, or the list that gives it with the date of its data; a name with <i>no basis recorded</i>, or on the built-in list with <i>no source or date recorded</i>, is a claim nobody here can trace.</p>' : ''));
       var src = packSources(model, noted);
       if (src.length) h.push('<h3>Sources of the names</h3><ul class="reasons">' + src.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ul>');
     }
@@ -313,11 +318,11 @@
         var anyNamed = tr.handoffs.some(function (r) { return r.kind === 'named'; });
         h.push('<h3>' + (anyNamed ? 'Hand-offs' : 'Service hand-offs') + ' (' + tr.handoffs.length + ')</h3><p class="hint">Where the trail meets a wallet that a list names as a service: money going into it (a deposit) or coming out of it (a withdrawal), oldest first. The wallet just before a deposit, or just after a withdrawal, is a candidate for the deposit address or the customer\'s wallet; a request to the service names the transaction, the time and the amount. '
           + (anyNamed ? 'A row marked <i>named</i> is a wallet a sanctions or ransomware list names, not a service: the trail goes on through it. ' : '') + 'A name is the list\'s claim, not proof.</p>'
-          + '<table><tr><th>Direction</th><th>' + (anyNamed ? 'Name' : 'Service') + '</th><th>' + (anyNamed ? 'Wallet' : 'Service wallet') + '</th><th>Transaction</th><th>Time</th><th>Amount</th><th>Wallet before / after</th><th>Steps</th></tr>');
+          + '<table><tr><th>Direction</th><th>' + (anyNamed ? 'Name' : 'Service') + '</th><th>' + (anyNamed ? 'Wallet' : 'Service wallet') + '</th><th>Transaction</th><th>Time</th><th>Amount</th><th>Wallet before / after</th><th>Steps</th><th>What the name rests on</th></tr>');
         tr.handoffs.slice(0, MAX_ROWS * 2).forEach(function (r) {
           var nm = r.kind === 'named', dep = r.dir === 'deposit';
           h.push('<tr><td>' + (nm ? (dep ? 'into the wallet' : 'out of the wallet') : (dep ? 'deposit (into the service)' : 'withdrawal (out of the service)')) + '</td><td>' + (nm ? '<i>named</i> ' : '') + esc(r.service) + '</td><td><code>' + esc(r.address) + '</code></td><td><a href="#tx-' + esc(r.txid) + '"><code>' + esc(r.txid.slice(0, 16)) + '…</code></a></td><td>'
-            + esc(t(r.time)) + '</td><td class="num">' + amountCell(model, r.amount, r.time) + '</td><td>' + (r.walletAddress ? '<code>' + esc(r.walletAddress) + '</code>' : '') + '</td><td class="num">' + esc(r.depth) + '</td></tr>');
+            + esc(t(r.time)) + '</td><td class="num">' + amountCell(model, r.amount, r.time) + '</td><td>' + (r.walletAddress ? '<code>' + esc(r.walletAddress) + '</code>' : '') + '</td><td class="num">' + esc(r.depth) + '</td><td>' + esc(r.nameBasis || '') + '</td></tr>');
         });
         h.push('</table>' + (tr.handoffs.length > MAX_ROWS * 2 ? '<p class="hint">The first ' + (MAX_ROWS * 2) + ' of ' + tr.handoffs.length + ' are listed.</p>' : ''));
       }
@@ -370,6 +375,24 @@
         + (mo.gap && mo.gap.count ? '<tr><td>Not in this report <span class="hint">outputs of partly loaded transactions</span></td><td class="num">' + mo.gap.count + '</td><td class="num">' + bt(mo.gap.sats) + '</td><td></td></tr>' : '')
         + '<tr><td>Fees on the way</td><td class="num">' + mo.txs + '</td><td class="num">' + esc(fmtInt(mo.fees)) + ' sat</td><td></td></tr>'
         + '<tr><th>Received</th><th></th><th class="num">' + bt(mo.received) + '</th><th>' + (mo.closes ? 'Everything received is accounted for.' : mo.truncated ? 'The trail was cut short: the numbers do not add up.' : 'Does not add up: ' + bt(mo.sum) + ' accounted for, ' + esc(fmtInt(Math.abs(mo.off))) + ' sat ' + (mo.off > 0 ? 'unaccounted' : 'too many') + '.') + '</th></tr></table>');
+      var by = mo.beyond;
+      if (by && (by.txs || (by.stopped && by.stopped.count))) {
+        var range = function (lo, hi) { return lo === hi ? bt(hi) : esc(Style.fmtBtc(lo)) + ' to ' + bt(hi); };
+        var bplace = function (label, p, hint) {
+          if (!p || !p.count) return '';
+          return '<tr><td>' + esc(label) + (hint ? ' <span class="hint">' + esc(hint) + '</span>' : '') + '</td><td class="num">' + p.count + '</td><td class="num">' + range(p.lo, p.hi) + '</td><td>'
+            + p.wallets.slice(0, 6).map(function (x) { return '<code>' + esc(x.address) + '</code>' + (x.name ? ' ' + esc(x.name) : '') + ' <span class="hint">' + range(x.lo, x.hi) + (x.readAt != null ? ', read ' + esc(t(x.readAt)) : '') + '</span>'; }).join('<br>')
+            + (p.walletCount > 6 ? '<br><span class="hint">… and ' + (p.walletCount - 6) + ' more wallets</span>' : '') + '</td></tr>';
+        };
+        h.push('<h3>Past the mixed spends</h3><p class="hint">' + bt(by.trail) + ' of these coins went into the mixed spends above, together with money from others. Nothing is guessed about how the two were split, so for each coin the least and the most of it that can be this money are shown: '
+          + 'at the least what is left when every satoshi that came in from others sits in that coin, at the most all of it, and the same is carried through every later transaction. A wide range means much came in from others. It is a range, not a share, and not a finding about who holds the money.</p>'
+          + '<table><tr><th>Where</th><th>Coins</th><th>Could be (least to most)</th><th>Wallets</th></tr>'
+          + bplace('Resting (unspent)', by.resting) + bplace('Not checked', by.unchecked, 'not known whether spent') + bplace('Moved on, not followed', by.movedOn, 'spent by a transaction that is not in this report') + bplace('Named wallets', by.named, 'a name that ends a trail')
+          + (by.gap && by.gap.count ? '<tr><td>Not in this report <span class="hint">outputs of partly loaded transactions</span></td><td class="num">' + by.gap.count + '</td><td class="num">' + range(by.gap.lo, by.gap.hi) + '</td><td></td></tr>' : '')
+          + '<tr><td>Fees on the way</td><td class="num">' + by.txs + '</td><td class="num">' + range(by.fees.lo, by.fees.hi) + '</td><td></td></tr></table>'
+          + (by.stopped && by.stopped.count ? '<p class="hint">Not carried through ' + plural(by.stopped.count, 'CoinJoin-like transaction') + ' (' + by.stopped.txids.map(function (x) { return '<code>' + esc(x) + '</code>'; }).join(', ') + '): the coins of several owners are mixed there on purpose.</p>' : '')
+          + (by.truncated ? '<p class="hint">The trail was cut short, so this is not all of it.</p>' : ''));
+      }
     }
 
     var ls = model.losses;
@@ -471,6 +494,7 @@
       + '<li><b>Patterns</b> are rules over the loaded transactions: consolidation (5 or more inputs into 1 or 2 outputs), batch payment (up to 3 inputs, 6 or more outputs), CoinJoin-like (3 or more input wallets and several outputs of exactly the same value to different addresses), peel chain (4 or more linked one-input, two-output transactions whose small output is at most half the large one and not dust-sized), round amount (an output of at least 0.01 BTC that is a multiple of 0.0001 BTC, in a transaction that is none of the others, does not spend from a service wallet and does not pay the same amount to three or more recipients: a number somebody chose, not a statement of who), Omni Layer instruction (an OP_RETURN that holds an instruction of the Omni Layer, such as a send of Tether\'s USDT: the tokens move on the Omni ledger, not in the bitcoin amounts, and Hopline cannot check that the ledger carried it out), swap or bridge memo (an OP_RETURN in THORChain\'s format that asks for the payment to be swapped into an asset on another chain, with the address it is to be paid out to; the OUT: or REFUND: memo THORChain writes on a payment it makes, with the hash it names; the request ID of a cross-chain service such as Relay; or a Rootstock peg-in with its destination address: what the sender wrote, not proof that anything was carried out).</li>'
       + '<li><b>Likely change</b> weighs: the output address is also an input; the only output of the same address type as the inputs; a round payment amount; the other output paying a known or tagged wallet; an output smaller than every input; the spender having the same wallet habits. Each reason is listed beside the finding. Close calls are not named, and neither are two outputs within 1% of each other unless one address is also an input (an even split looks like two payments). Only a strong guess is called likely; the rest are called possible, and a lead to follow from both outputs.</li>'
       + '<li><b>Clusters</b> use the common-input rule (inputs spent together share an owner). A CoinJoin, a PayJoin or a shared wallet can break it.</li>'
+      + (model.money && model.money.beyond ? '<li><b>Where the money is now</b> follows coins, never addresses. When a transaction spent these coins together with others, the exact ledger stops there and says how much of each went in. The part headed <i>Past the mixed spends</i> carries on as a range for each coin: the least is what is left when every satoshi from others sits in that coin, the most is all of the money that went in. It uses no rule for how mixed coins are split, so a wide range is the honest answer where much came in from others, and it is not carried through a CoinJoin-like transaction.</li>' : '')
       + (model.trace ? '<li><b>Routes, hand-offs and open ends</b> follow each coin to the transaction that spent it (never a match of addresses), within what was loaded and on screen. A route is not carried across a service wallet unless there is no other way, and then it says so; a step that merges many inputs is named, because coins of other origins join there. A route shows that the money could have travelled that way, not who controls the wallets between. "No route" and a missing hand-off only mean none was found in the loaded transactions.</li>' : '')
       + '<li>Only loaded transactions can be analysed; loading more can add, change or remove a finding. Names from label packs' + (lk ? ' and from outside look-ups' : '') + ' are third-party claims, shown with the pack or the service they came from.</li>'
       + (model.fiatNote ? '<li><b>Fiat values</b> are indicative: ' + esc(model.fiatNote) + ' Quote an exchange\'s price for the exact moment where it matters.</li>' : '') + '</ul>');
