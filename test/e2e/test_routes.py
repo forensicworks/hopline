@@ -248,7 +248,7 @@ def test_the_service_hand_offs_are_listed_downloaded_and_open_the_route(tpage, m
     assert lines[0].startswith("direction,service,service_wallet,txid,")
     assert lines[1].startswith("withdrawal,Test exchange," + EX + "," + tid(1) + ","), lines[1]
     head = lines[0].split(",")
-    assert head[-5:] == ["source_list", "source_licence", "source_attribution", "source_as_of", "source_url"], "the source columns come after the start column"
+    assert head[-6:] == ["source_list", "source_licence", "source_attribution", "source_as_of", "source_url", "name_basis"], "the source columns come after the start column, and what the name rests on is the last"
     assert lines[1].split(",")[head.index("start")] == tid(3), "the start column says which starting point the row comes from: " + lines[1]
     assert any(l.startswith("withdrawal,Other wallet,") and l.split(",")[head.index("start")] == tid(6) for l in lines), lines
     row1 = lines[1].split(",")
