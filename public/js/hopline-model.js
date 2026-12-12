@@ -283,13 +283,17 @@
     return ID.nonstd(txid, n);
   }
 
-  /** Your own label and note for a vertex. Empty text clears it. Returns false when the vertex is unknown. */
-  Graph.prototype.annotate = function (id, label, note) {
+  /**
+   * Your own label and note for a vertex, and (when given) the basis of the name: where it comes from, as a source, a link or a date (at most 300 characters). Empty text clears each.
+   * Leaving `basis` out leaves the basis as it was. Returns false when the vertex is unknown.
+   */
+  Graph.prototype.annotate = function (id, label, note, basis) {
     var n = this.nodes.get(id);
     if (!n) return false;
     label = (label || '').trim(); note = (note || '').trim();
     if (label) n.label = label; else delete n.label;
     if (note) n.note = note; else delete n.note;
+    if (basis !== undefined) { basis = (basis || '').trim().slice(0, 300); if (basis) n.basis = basis; else delete n.basis; }
     return true;
   };
 

@@ -22,10 +22,10 @@
 }(typeof self !== 'undefined' ? self : this, function (AN, XT, SB) {
   'use strict';
 
-  var DEFAULTS = { windowSeconds: 120, minSigned: 3, minRun: 2, dominant: 0.8, caps: { rows: 80, pairs: 40, groups: 12, compare: 20, changes: 6 }, peers: false };
+  var DEFAULTS = { windowSeconds: 120, minSigned: 3, minRun: 2, dominant: 0.8, minBase: 10, caps: { rows: 80, pairs: 40, groups: 12, compare: 20, changes: 6 }, peers: false };
   var NOTES = [
     'A first-seen time is a claim by a service about when its own node first saw the transaction. It is not the time of broadcast, two services can differ, and a time equal to the block\'s means it had no record.',
-    'A habit is a setting of the wallet software. Many wallets share the common ones (marked common), so agreement on them says little; an unusual combination, or a change of habit on the same day in two groups, says more.',
+    'A habit is a setting of the wallet software. Many wallets share the common ones (marked common), so agreement on them says little; an unusual combination, or a change of habit on the same day in two groups, says more. Beside each habit two groups share, base says how many of the OTHER loaded transactions on this canvas do the same: a habit most of them have says little, whether or not it is a default.',
     'Two transactions close in time are a coincidence to weigh, not a link. A block holds thousands of transactions; expectedByChance says how many such pairs a random spread would give. Say how strong a link is and what would change it.',
     'The hours are UTC and come from first-seen times where known, else from block times. People work at night and scripts run at any hour.'
   ];
@@ -75,6 +75,58 @@
     return out;
   }
 
+  // ---- how common a habit is on this canvas ---------------------------------------------------------------------------------------------------------------
+  // A tally counts, over a set of transactions, how many have each version, locktime kind, sequence set and all three together, and how many pay a whole-number fee rate. A habit two groups share
+  // is set against the transactions that neither of them signed: the ones on the canvas that are somebody else's. A rate here is about THIS canvas, not about the chain.
+  function newTally() { return { n: 0, version: {}, lock: {}, sequence: {}, combo: {}, fee: { n: 0, whole: 0 } }; }
+  function comboKey(version, lock, seqs) { return [version, lock, 'seq:' + (seqs === 'none' ? '' : seqs)].join('|'); }
+  function addToTally(t, fp, rate, whole) {
+    if (!fp) return;
+    t.n++; bump(t.version, 'v' + fp.version); bump(t.lock, fp.lock); bump(t.sequence, fp.seqs || 'none'); bump(t.combo, comboKey('v' + fp.version, fp.lock, fp.seqs || 'none'));
+    if (rate != null) { t.fee.n++; if (whole) t.fee.whole++; }
+  }
+  /** Every loaded transaction on the canvas that carries its habits (a coinbase is not a wallet's), signed by a group or not. */
+  function canvasTally(graph) {
+    var t = newTally();
+    graph.nodes.forEach(function (n) {
+      if (n.type !== 'tx' || n.loaded !== true || n.coinbase) return;
+      var fp = AN.fingerprint(n), rate = typeof n.fee === 'number' && n.vsize > 0 ? n.fee / n.vsize : null;
+      addToTally(t, fp, rate, rate != null && Math.abs(rate - Math.round(rate)) < 0.005);
+    });
+    return t;
+  }
+  function factsTally(list) { var t = newTally(); list.forEach(function (f) { addToTally(t, f.fp, f.rate, f.whole); }); return t; }
+  /** The canvas without these tallies (the groups being compared): what the rest of the transactions do. */
+  function without(all, minus) {
+    var t = newTally(); t.n = all.n; t.fee.n = all.fee.n; t.fee.whole = all.fee.whole;
+    ['version', 'lock', 'sequence', 'combo'].forEach(function (f) { Object.keys(all[f]).forEach(function (k) { t[f][k] = all[f][k]; }); });
+    minus.forEach(function (m) {
+      if (!m) return;
+      t.n -= m.n; t.fee.n -= m.fee.n; t.fee.whole -= m.fee.whole;
+      ['version', 'lock', 'sequence', 'combo'].forEach(function (f) { Object.keys(m[f]).forEach(function (k) { t[f][k] = (t[f][k] || 0) - m[f][k]; }); });
+    });
+    ['n'].forEach(function (k) { if (t[k] < 0) t[k] = 0; });
+    return t;
+  }
+  /** What a habit that two groups share is set against: { n (the other transactions), k (how many of them do the same) } or null when there is nothing to count. */
+  function baseOf(others, feature, value) {
+    if (!others || !others.n) return null;
+    if (feature === 'feeRate') return others.fee.n ? { n: others.fee.n, k: value === 'whole numbers' ? others.fee.whole : others.fee.n - others.fee.whole } : null;
+    var map = others[feature === 'lock' ? 'lock' : feature]; return map ? { n: others.n, k: Math.max(0, map[value] || 0) } : null;
+  }
+  /** The base in words: how many of the other transactions on the canvas do the same, or that there are too few to say. */
+  function baseText(base, minBase) {
+    if (!base) return '';
+    var min = typeof minBase === 'number' ? minBase : DEFAULTS.minBase;
+    if (base.n < min) return 'only ' + base.n + ' other transaction' + (base.n === 1 ? '' : 's') + ' on this canvas, too few to say how common it is';
+    return base.k + ' of ' + base.n + ' other transactions on this canvas do the same (' + Math.round(100 * base.k / base.n) + '%)';
+  }
+
+  /** A combination key as words: "v2 · locktime none · sequence ffffffff". */
+  function comboText(key) {
+    var p = String(key).split('|'); return p[0] + ' · locktime ' + p[1] + ' · sequence ' + (String(p[2] || '').replace(/^seq:/, '') || 'none');
+  }
+
   function groupStats(key, list, cfg) {
     list.sort(function (a, b) { return a.time - b.time || (a.txid < b.txid ? -1 : 1); });
     var g = { key: key, cluster: list[0].cluster, wallet: list[0].wallet, facts: list, signed: list.length, first: list[0].time, last: list[list.length - 1].time,
@@ -97,21 +149,30 @@
   }
 
   /** What agrees and what differs between two groups, as { feature, a, b, same, common }; `common` when the value is what ordinary wallets do. */
-  function compare(a, b, cfg) {
+  function compare(a, b, cfg, others) {
     var rows = [];
     ['version', 'lock', 'sequence', 'shape'].forEach(function (f) {
       var x = a.dominant[f], y = b.dominant[f], xs = !!x && x.share >= cfg.dominant, ys = !!y && y.share >= cfg.dominant;
       if (!x || !y) { rows.push({ feature: f, a: x ? x.value : null, b: y ? y.value : null, same: false, mixed: false, missing: true, common: false }); return; }                // no transaction of one of them carries it: not known
       if (!xs || !ys) { rows.push({ feature: f, a: xs ? x.value : null, b: ys ? y.value : null, same: false, mixed: true, common: false }); return; }      // one of them has no single habit: not the same, not different either
-      rows.push({ feature: f, a: x.value, b: y.value, same: x.value === y.value, mixed: false, common: f === 'shape' ? false : a.commonShare >= 0.8 && b.commonShare >= 0.8 });
+      var row = { feature: f, a: x.value, b: y.value, same: x.value === y.value, mixed: false, common: f === 'shape' ? false : a.commonShare >= 0.8 && b.commonShare >= 0.8 };
+      if (row.same && f !== 'shape') { var bs = baseOf(others, f, x.value); if (bs) row.base = bs; }              // what the rest of the canvas does
+      rows.push(row);
     });
     if (a.fee && b.fee) {
       var wa = a.fee.wholeNumberShare >= cfg.dominant, wb = b.fee.wholeNumberShare >= cfg.dominant, na = a.fee.wholeNumberShare <= 1 - cfg.dominant, nb = b.fee.wholeNumberShare <= 1 - cfg.dominant;
-      if ((wa || na) && (wb || nb)) rows.push({ feature: 'feeRate', a: wa ? 'whole numbers' : 'fractions', b: wb ? 'whole numbers' : 'fractions', same: wa === wb, mixed: false, common: false });
+      if ((wa || na) && (wb || nb)) { var frow = { feature: 'feeRate', a: wa ? 'whole numbers' : 'fractions', b: wb ? 'whole numbers' : 'fractions', same: wa === wb, mixed: false, common: false }; if (frow.same) { var fb = baseOf(others, 'feeRate', frow.a); if (fb) frow.base = fb; } rows.push(frow); }
       else rows.push({ feature: 'feeRate', a: wa ? 'whole numbers' : na ? 'fractions' : null, b: wb ? 'whole numbers' : nb ? 'fractions' : null, same: false, mixed: true, common: false });
     }
     var overlap = 0; for (var h = 0; h < 24; h++) overlap += Math.min(a.hoursUtc[h] / a.signed, b.hoursUtc[h] / b.signed);
-    return { rows: rows, hoursOverlap: round3(overlap), agree: rows.filter(function (r) { return r.same && !r.common; }).length, agreeCommon: rows.filter(function (r) { return r.same && r.common; }).length };
+    // the three settings TOGETHER: what sets a wallet apart is the combination, and a combination is set against the same combination on the rest of the canvas (not counted in `agree`, which counts the rows)
+    var combination = null, da = a.dominant, db = b.dominant;
+    if (da.version && da.lock && da.sequence && db.version && db.lock && db.sequence && da.version.share >= cfg.dominant && da.lock.share >= cfg.dominant && da.sequence.share >= cfg.dominant && db.version.share >= cfg.dominant && db.lock.share >= cfg.dominant && db.sequence.share >= cfg.dominant) {
+      var ka = comboKey(da.version.value, da.lock.value, da.sequence.value), kb = comboKey(db.version.value, db.lock.value, db.sequence.value);
+      combination = { a: ka, b: kb, same: ka === kb };
+      if (combination.same && others && others.n) combination.base = { n: others.n, k: Math.max(0, others.combo[ka] || 0) };
+    }
+    return { rows: rows, combination: combination, hoursOverlap: round3(overlap), agree: rows.filter(function (r) { return r.same && !r.common; }).length, agreeCommon: rows.filter(function (r) { return r.same && r.common; }).length };
   }
 
   /** The changes of habit two groups share: the same feature changing the same way. Each group changed somewhere between its last transaction before and its first after, so each has a window; `overlap` is where the windows meet, or null. */
@@ -211,11 +272,12 @@
     byGroup.forEach(function (list, key) { if (list.length >= cfg.minSigned) groups.push(groupStats(key, list, cfg)); });
     groups.sort(function (a, b) { return b.signed - a.signed || (a.key < b.key ? -1 : 1); });
     var groupTotal = groups.length; groups = cut(groups, caps.groups, 'signing groups', limits);
-    var cmp = [];
+    var cmp = [], all = canvasTally(graph);
+    groups.forEach(function (g) { g.tally = factsTally(g.facts); });
     for (var a = 0; a < groups.length; a++) for (var b = a + 1; b < groups.length; b++) {
-      var c = compare(groups[a], groups[b], cfg), cm = changeMatches(groups[a], groups[b]), meet = cm.filter(function (m) { return m.overlap; }).length;
+      var c = compare(groups[a], groups[b], cfg, without(all, [groups[a].tally, groups[b].tally])), cm = changeMatches(groups[a], groups[b]), meet = cm.filter(function (m) { return m.overlap; }).length;
       var ta = unionTrails(groups[a].facts), tb = unionTrails(groups[b].facts), shared = ta.filter(function (x) { return tb.indexOf(x) >= 0; });
-      cmp.push({ groups: [groups[a].key, groups[b].key], rows: c.rows, agree: c.agree, agreeCommon: c.agreeCommon, hoursOverlap: c.hoursOverlap, changeMatches: cm, score: c.agree + meet,
+      cmp.push({ groups: [groups[a].key, groups[b].key], rows: c.rows, combination: c.combination, agree: c.agree, agreeCommon: c.agreeCommon, hoursOverlap: c.hoursOverlap, changeMatches: cm, score: c.agree + meet,
                  trails: [ta, tb], sharedStartingPoints: shared, linksTwoTrails: ta.length > 0 && tb.length > 0 && shared.length === 0 });
     }
     cmp.sort(function (x, y) { return y.score - x.score || y.hoursOverlap - x.hoursOverlap || (x.groups[0] < y.groups[0] ? -1 : 1); });
@@ -238,8 +300,8 @@
       var la = byGroup.get(ka) || [], lb = byGroup.get(kb) || [], thin = [];
       [[ka, la], [kb, lb]].forEach(function (x) { if (x[1].length < cfg.minSigned) thin.push({ group: x[0], signed: x[1].length }); });
       if (thin.length) return { comparable: false, thin: thin };
-      var ga = groupStats(ka, la, cfg), gb = groupStats(kb, lb, cfg), c = compare(ga, gb, cfg);
-      return { comparable: true, rows: c.rows, agree: c.agree, agreeCommon: c.agreeCommon, changeMatches: changeMatches(ga, gb) };
+      var ga = groupStats(ka, la, cfg), gb = groupStats(kb, lb, cfg), c = compare(ga, gb, cfg, without(all, [factsTally(la), factsTally(lb)]));
+      return { comparable: true, rows: c.rows, combination: c.combination, agree: c.agree, agreeCommon: c.agreeCommon, changeMatches: changeMatches(ga, gb) };
     }
     // the pairs that connect two starting points, grouped by the two (null when no transaction has a trail: nothing is claimed)
     var linkMap = new Map();
@@ -264,7 +326,7 @@
                role: typeof cfg.role === 'function' ? String(cfg.role(g.key, g) || '') : '', trails: unionTrails(g.facts) };
     });
     if (!firstSeen && !pairList.length && !habitGroups.length && !(sameBlock && sameBlock.pairs)) return null;
-    return { firstSeen: firstSeen, pairs: pairList, pairsTotal: pairTotal, trailLinks: trailLinks, sameBlock: sameBlock, habits: { minSigned: cfg.minSigned, groupsTotal: groupTotal, victimGroupsLeftOut: victims, groups: habitGroups, compare: cmp, compareTotal: cmpTotal },
+    return { firstSeen: firstSeen, pairs: pairList, pairsTotal: pairTotal, trailLinks: trailLinks, sameBlock: sameBlock, habits: { minSigned: cfg.minSigned, canvasTransactions: all.n, minBase: cfg.minBase, groupsTotal: groupTotal, victimGroupsLeftOut: victims, groups: habitGroups, compare: cmp, compareTotal: cmpTotal },
              limits: limits, notes: NOTES };
   }
   function unionTrails(list) { var s = new Set(); list.forEach(function (f) { (f.trails || []).forEach(function (t) { s.add(t); }); }); return Array.from(s).sort(); }
@@ -323,7 +385,7 @@
     var spanFs = fsTimes.length > 1 ? Math.max.apply(null, fsTimes) - Math.min.apply(null, fsTimes) : 0;
     var expected = { sameBlock: spanBlocks ? round3(lists.a.length * lists.b.length / spanBlocks) : null,
                      closeFirstSeen: spanFs > 0 ? round3(fsA.length * fsB.length * Math.min(1, 2 * cfg.windowSeconds / spanFs)) : null };
-    var c = compare(ga, gb, cfg), ta = unionTrails(lists.a), tb = unionTrails(lists.b), sharedStarts = ta.filter(function (x) { return tb.indexOf(x) >= 0; }), cons = [];
+    var allTally = canvasTally(graph), c = compare(ga, gb, cfg, without(allTally, [factsTally(lists.a), factsTally(lists.b)])), ta = unionTrails(lists.a), tb = unionTrails(lists.b), sharedStarts = ta.filter(function (x) { return tb.indexOf(x) >= 0; }), cons = [];
     [[ga, lists.a], [gb, lists.b]].forEach(function (pair) { if (pair[1].length < cfg.minSigned) cons.push('the group of ' + pair[1][0].txid + ' has only ' + pair[1].length + ' signed transaction' + (pair[1].length === 1 ? '' : 's') + ' (fewer than ' + cfg.minSigned + '), so its habits are thin'); });
     if (sharedStarts.length) cons.push('both groups descend from the same starting point (' + sharedStarts.join(', ') + '), so their similarity does not link two starting points');
     function view(g, list) {
@@ -331,9 +393,9 @@
                version: g.version, locktime: g.lock, sequence: g.sequence, shape: top2(g.shape), fee: g.fee, hoursUtc: g.hoursUtc, changes: g.changes, txids: list.slice(0, 8).map(function (f) { return f.txid; }) };
     }
     return { groups: [view(ga, lists.a), view(gb, lists.b)], pairs: pairs, expected: expected,
-             habits: { rows: c.rows, agree: c.agree, agreeCommon: c.agreeCommon, hoursOverlap: c.hoursOverlap, changeMatches: changeMatches(ga, gb) },
+             habits: { rows: c.rows, combination: c.combination, canvasTransactions: allTally.n, minBase: cfg.minBase, agree: c.agree, agreeCommon: c.agreeCommon, hoursOverlap: c.hoursOverlap, changeMatches: changeMatches(ga, gb) },
              startingPoints: { a: ta, b: tb, shared: sharedStarts, linksTwoTrails: ta.length > 0 && tb.length > 0 && sharedStarts.length === 0 }, considerations: cons };
   }
 
-  return { build: build, compareGroups: compareGroups, groupOf: groupOf, DEFAULTS: DEFAULTS, NOTES: NOTES };
+  return { build: build, compareGroups: compareGroups, groupOf: groupOf, canvasTally: canvasTally, baseText: baseText, comboText: comboText, DEFAULTS: DEFAULTS, NOTES: NOTES };
 }));

@@ -110,7 +110,7 @@ test('prompt: three states for a habit, the changes two groups share, the caveat
   const cc = t.habits.compare.find((c) => c.groups.includes(adr('cc')) && c.groups.includes(adr('aa')));
   assert.deepEqual(cc.mixed, ['version: neither group has a single value'], 'v1 and v2 about as often in both: mixed, not different');
   assert.deepEqual(cc.differ, [], 'and it is not listed as a difference');
-  assert.ok(cc.same.includes('lock none') && cc.same.includes('sequence ffffffff'));
+  assert.ok(cc.same.some((x) => x.startsWith('lock none')) && cc.same.some((x) => x.startsWith('sequence ffffffff')));
   const row = t.pairs.rows[0];
   assert.deepEqual(Object.keys(row).slice(-4), ['startingPointsOfA', 'startingPointsOfB', 'linksTwoStartingPoints', 'considerations']);
   assert.match(row.considerations.join(' '), /no habit record for 0{62}1a/, 'the caveats of a pair are in the row');
@@ -172,7 +172,8 @@ test('prompt: a pair that links two starting points carries the habits of its ow
   const h = linkPair(full).pair.habitsOfTheTwoGroups;
   assert.deepEqual([h.comparable, h.agreeingHabits, h.agreeingCommonHabits, h.differ, h.mixed], [true, 5, 0, [], []], 'final sequences are not what most wallets do, so all five count');
   assert.deepEqual(h.same, ['version v2', 'lock none', 'sequence ffffffff', 'shape 1in/1out', 'feeRate whole numbers'], 'what is the same, written as the compare entries write it');
-  assert.deepEqual(Object.keys(h), ['comparable', 'sharedHabitChanges', 'same', 'differ', 'mixed', 'agreeingHabits', 'agreeingCommonHabits'], 'the shared changes first, as in the compare entries');
+  assert.deepEqual(Object.keys(h), ['comparable', 'sharedHabitChanges', 'same', 'together', 'differ', 'mixed', 'agreeingHabits', 'agreeingCommonHabits'], 'the shared changes first, as in the compare entries');
+  assert.equal(h.together, 'version, locktime and sequence together: v2|none|seq:ffffffff in both groups', 'the three settings together, and no base when no other transaction is on the canvas');
   assert.deepEqual(Object.keys(linkPair(full).pair).slice(-2), ['considerations', 'habitsOfTheTwoGroups'], 'right after the caveats of the pair');
   const thin = new Graph(); [signed(1, 'aa', 600), signed(4, 'bb', 600), signed(5, 'bb', 1300), signed(6, 'bb', 1900)].forEach((t) => thin.addTx(t));
   const { t, pair } = linkPair(thin);
@@ -297,4 +298,17 @@ test('citations: a transaction that only the timing block mentions can be cited,
   assert.equal(ok.cited.txids.length, 2);
   const bad = As.checkCitations('And ' + tid(99) + ' too.', sets);
   assert.deepEqual(bad.unknown.txids, [tid(99)], 'a made-up id is flagged');
+});
+
+test('prompt: a shared habit says how many of the other transactions on the canvas do the same, and the rule says what that means', () => {
+  const g = scene();
+  for (let i = 0; i < 10; i++) g.addTx(signed(100 + i, 'o' + i, 3000 + i));                // ten more wallets, each with one transaction like the others: final sequences, version 2
+  g.refreshDerived();
+  const an = AN.analyse(g, {}), timing = TM.build(g, an, { sameBlock: false }), t = evidenceOf(As.prompt(As.summary(g, an, { timing }), 'triage')).timing;
+  const cmp = t.habits.compare[0];
+  assert.ok(cmp.same.includes('sequence ffffffff (11 of 11 other transactions on the canvas do the same)'), cmp.same.join(' | '));
+  assert.equal(cmp.together, 'version, locktime and sequence together: v2|none|seq:ffffffff in both groups (11 of 11 other transactions on the canvas do the same)');
+  assert.match(t.rule, /count of other transactions on the canvas that do the same says how ordinary it is on this canvas/);
+  const few = scene(), an2 = AN.analyse(few, {}), t2 = evidenceOf(As.prompt(As.summary(few, an2, { timing: TM.build(few, an2, { sameBlock: false }) }), 'triage')).timing;
+  assert.ok(t2.habits.compare[0].same.includes('lock none (only 1 other transaction on the canvas, too few to say how common it is)'), 'a canvas with almost nothing else says it cannot say');
 });

@@ -146,7 +146,7 @@ function traceOf(args, ctx, needRef) {
 /** The trace with a `source` on each hand-off row, for the commands that print rows: what the lists say about the service wallet (a name of your own is not a list's claim). */
 function traceWithSources(args, ctx, needRef) {
   var r = traceOf(args, ctx, needRef);
-  if (r && r.handoffs) r.handoffs = IO.annotateHandoffs(r.handoffs, ctx.sources);
+  if (r && r.handoffs) r.handoffs = IO.annotateHandoffs(r.handoffs, ctx.sources, ctx.graph);
   return r;
 }
 
@@ -246,7 +246,7 @@ function main(argv) {
   if (cmd === 'handoffs') {
     ctx = load(args);
     var rows = traceOf(args, ctx, true).handoffs;
-    if (args.flags.csv) process.stdout.write(IO.handoffsCsv(rows, { sources: ctx.sources })); else print(args, IO.annotateHandoffs(rows, ctx.sources));
+    if (args.flags.csv) process.stdout.write(IO.handoffsCsv(rows, { sources: ctx.sources, graph: ctx.graph })); else print(args, IO.annotateHandoffs(rows, ctx.sources, ctx.graph));
     return 0;
   }
   if (cmd === 'route') {

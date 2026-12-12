@@ -2547,11 +2547,14 @@
   function annotateBox(n) {
     var lab = el('input', { type: 'text', id: 'fLabel', maxlength: '120', placeholder: 'Your label (shown on the graph)' });
     var note = el('textarea', { id: 'fNote', maxlength: '4000', placeholder: 'Notes' });
-    lab.value = n.label || ''; note.value = n.note || '';
-    var apply = function () { state.graph.annotate(n.id, lab.value, note.value); refresh(); scheduleSave(); };
-    lab.addEventListener('input', apply); note.addEventListener('input', apply);
-    return el('div', { 'class': 'insp-section' }, [el('label', { 'for': 'fLabel', 'class': 'lbl', text: 'Label' }), lab, tagControls([n.id]),
-                                                  el('label', { 'for': 'fNote', 'class': 'lbl', text: 'Notes' }), note]);
+    var basis = n.type === 'addr' ? el('input', { type: 'text', id: 'fBasis', maxlength: '300', placeholder: 'Where the name comes from: a source, a link, a date', title: 'The basis of your own name for this wallet. It is kept in the file and shown in the report, so that whoever reads it can tell a name that rests on a report from one that is a hunch.' }) : null;
+    lab.value = n.label || ''; note.value = n.note || ''; if (basis) basis.value = n.basis || '';
+    var apply = function () { state.graph.annotate(n.id, lab.value, note.value, basis ? basis.value : undefined); refresh(); scheduleSave(); };
+    lab.addEventListener('input', apply); note.addEventListener('input', apply); if (basis) basis.addEventListener('input', apply);
+    var parts = [el('label', { 'for': 'fLabel', 'class': 'lbl', text: 'Label' }), lab];
+    if (basis) { parts.push(el('label', { 'for': 'fBasis', 'class': 'lbl', text: 'Basis for the name' }), basis); }
+    parts.push(tagControls([n.id]), el('label', { 'for': 'fNote', 'class': 'lbl', text: 'Notes' }), note);
+    return el('div', { 'class': 'insp-section' }, parts);
   }
 
   var SHAPE_GLYPH = { circle: '●', square: '■', diamond: '◆', hexagon: '⬢', triangle: '▲', 'triangle-down': '▼', star: '★', cross: '✚' };
@@ -3543,7 +3546,7 @@
         if (!n.coinbase) kvf(dl, 'Value in', S.fmtBtc(n.valueIn) + ' BTC', fiatOf(n.valueIn, n.time));
         if (n.fee != null) kvf(dl, 'Fee', fmtInt(n.fee) + ' sat' + (n.vsize ? ' (' + (n.fee / n.vsize).toFixed(1) + ' sat/vB)' : ''), fiatOf(n.fee, n.time));
         if (n.coinbase) kv(dl, 'Note', 'Coinbase: creates new coins');
-        var fpr = AN.fingerprint(n); if (fpr) kv(dl, 'Wallet habits', fpr.text);
+        var fpr = AN.fingerprint(n); if (fpr) kv(dl, 'Wallet habits', fpr.text + habitShareText(fpr));
         if (n.fetchedAt != null) kv(dl, 'Fetched', S.fmtTimeFull(n.fetchedAt) + (n.source ? ' from ' + n.source.replace(/^https?:\/\//i, '').replace(/\/api\/?$/, '') : ''));
       }
       box.appendChild(dl);
@@ -3575,6 +3578,8 @@
         if (known.note) tags.appendChild(el('p', { 'class': 'hint', text: known.note }));
         if (known.url && LB.cleanUrl(known.url)) tags.appendChild(el('a', { href: known.url, target: '_blank', rel: 'noopener noreferrer', text: 'source ↗' }));
         box.appendChild(tags);
+        var nb = IO.nameBasis(n, exportSources());                                      // what the name rests on, said apart from the name
+        if (nb.lists) box.appendChild(el('p', { 'class': 'hint namebasis' + (nb.gap ? ' gap' : ''), text: 'Basis of the list name: ' + nb.lists }));
         var claims = LB.claimsOf(known);
         if (claims.length > 1) {                                                         // a wallet on two lists: every claim, with its own source, category and note
           var cl = el('div', { 'class': 'insp-section claims' }, [el('span', { 'class': 'lbl', text: 'Listed by ' + claims.length + ' sources' })]);
@@ -4044,8 +4049,10 @@
     box.appendChild(el('span', { 'class': 'lbl', text: 'Habits' }));
     r.habits.rows.forEach(function (x) {
       var none = x.missing ? 'not known' : 'no single value', left = x.feature + ': ' + (x.a == null ? none : x.a) + ' / ' + (x.b == null ? none : x.b);
-      box.appendChild(el('div', { 'class': 'hint', text: left + (x.missing ? ' \u2014 not known' : x.mixed ? ' \u2014 mixed' : x.same ? ' \u2014 same' + (x.common ? ' (what most wallets do)' : '') : ' \u2014 different') }));
+      box.appendChild(el('div', { 'class': 'hint', text: left + (x.missing ? ' \u2014 not known' : x.mixed ? ' \u2014 mixed' : x.same ? ' \u2014 same' + (x.common ? ' (what most wallets do)' : '') + (x.base ? ' \u00B7 ' + HoplineTiming.baseText(x.base, r.habits.minBase) : '') : ' \u2014 different') }));
     });
+    var cb = r.habits.combination;
+    if (cb) box.appendChild(el('div', { 'class': 'hint', text: 'all three together: ' + HoplineTiming.comboText(cb.a) + (cb.same ? '' : ' / ' + HoplineTiming.comboText(cb.b)) + (cb.same ? ' \u2014 same' + (cb.base ? ' \u00B7 ' + HoplineTiming.baseText(cb.base, r.habits.minBase) : '') : ' \u2014 different') }));
     r.habits.changeMatches.forEach(function (m) {
       box.appendChild(el('div', { 'class': 'hint', text: 'Both changed ' + m.feature + ' ' + m.from + ' \u2192 ' + m.to + ' (one between ' + S.fmtTime(m.windowA[0]) + ' and ' + S.fmtTime(m.windowA[1]) + ', the other between ' + S.fmtTime(m.windowB[0]) + ' and ' + S.fmtTime(m.windowB[1])
                                                     + (m.overlap ? '; the windows overlap' : '; the windows do not overlap') + ')' }));
@@ -4578,7 +4585,7 @@
     if (rows.length > 12) box.appendChild(el('div', { 'class': 'hint', text: '… and ' + (rows.length - 12) + ' more in the copy and the CSV' }));
     box.appendChild(el('div', { 'class': 'insp-actions' }, [
       el('button', { type: 'button', text: 'Copy table', onclick: function () { copy(handoffText(rows), 'the hand-off table'); } }),
-      el('button', { type: 'button', text: 'Download CSV', onclick: function () { download('hopline-handoffs-' + new Date().toISOString().slice(0, 10) + '.csv', '﻿' + IO.handoffsCsv(rows, { sources: exportSources() }), 'text/csv;charset=utf-8'); } })]));
+      el('button', { type: 'button', text: 'Download CSV', onclick: function () { download('hopline-handoffs-' + new Date().toISOString().slice(0, 10) + '.csv', '﻿' + IO.handoffsCsv(rows, { sources: exportSources(), graph: state.graph }), 'text/csv;charset=utf-8'); } })]));
     box.appendChild(el('p', { 'class': 'hint', text: 'The wallet just before a deposit (or just after a withdrawal) is a candidate for the customer\'s or the service\'s deposit address. A request to the service names the transaction, the time and the amount. The name is a list\'s claim, and only the loaded transactions are followed.' }));
   }
 
@@ -5276,18 +5283,30 @@
   }
   // ---- where the money is now: the Findings group, and the check that settles the coins nobody asked about -------------------------------------------------
   var moneyMemo = { an: null, key: '', w: null };
+  var tallyMemo = { an: null, t: null };
+  /** How many of the loaded transactions on the canvas have the same combination of habits (version, locktime, sequence), in words, for the details of one transaction: " · the same on 12 of 120 loaded transactions". */
+  function habitShareText(fpr) {
+    var an = analysis(); if (!an) return '';
+    if (tallyMemo.an !== an) { tallyMemo.an = an; tallyMemo.t = HoplineTiming.canvasTally(state.graph); }
+    var t = tallyMemo.t; if (!t || t.n < 2) return '';
+    var k = t.combo['v' + fpr.version + '|' + fpr.lock + '|seq:' + fpr.seqs] || 0;
+    return ' \u00B7 the same combination on ' + k + ' of ' + t.n + ' loaded transactions on this canvas (' + Math.round(100 * k / t.n) + '%)';
+  }
+  /** For the money ledger: whether a transaction looks like a CoinJoin (several owners' coins mixed on purpose), so that no bracket is carried through it. */
+  function coinjoinTx(an) { return function (txid) { var r = an && an.tx ? an.tx.get(ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin'; })); }; }
   /** Where the money that reached the reference (the starting points of the trace, a THREAT wallet, the one chosen) is now (HoplineMoney.where), or null without a reference or without any money. Kept until the graph, the reference or the stop rule changes. */
   function moneyNow() {
     var an = analysis(), starts = routeStarts(), key = starts.join(',') + '|' + state.auto.stopLabel + '|' + (state.moneyRev || 0);
-    if (moneyMemo.an !== an || moneyMemo.key !== key) { moneyMemo.an = an; moneyMemo.key = key; moneyMemo.w = starts.length && state.graph.nodes.size ? HoplineMoney.where(state.graph, starts, { stop: state.auto.stopLabel ? stopName : null }) : null; }
+    if (moneyMemo.an !== an || moneyMemo.key !== key) { moneyMemo.an = an; moneyMemo.key = key; moneyMemo.w = starts.length && state.graph.nodes.size ? HoplineMoney.where(state.graph, starts, { stop: state.auto.stopLabel ? stopName : null, through: true, mix: coinjoinTx(an) }) : null; }
     var w = moneyMemo.w;
     return w && (w.received > 0 || w.coins > 0) ? w : null;
   }
   /** Changes when anything the group shows does. */
   function moneySig() {
     var w = moneyNow(); if (!w) return '';
-    var read = 0; w.resting.rows.concat(w.unchecked.rows).forEach(function (r) { if (r.readAt != null && r.readAt > read) read = r.readAt; });         // asking again changes when it was read, and nothing else
-    return [w.received, w.resting.sats, w.resting.count, w.unchecked.sats, w.unchecked.count, w.movedOn.sats, w.named.sats, w.mixed.sats, w.gap.sats, w.fees, w.off, read].join(',');
+    var read = 0; w.resting.rows.concat(w.unchecked.rows, w.beyond ? w.beyond.resting.rows.concat(w.beyond.unchecked.rows) : []).forEach(function (r) { if (r.readAt != null && r.readAt > read) read = r.readAt; });         // asking again changes when it was read, and nothing else
+    var b = w.beyond, past = b ? [b.trail, b.txs, b.resting.lo, b.resting.hi, b.resting.count, b.unchecked.lo, b.unchecked.hi, b.unchecked.count, b.movedOn.lo, b.movedOn.hi, b.named.lo, b.named.hi, b.stopped.count, b.fees.lo, b.fees.hi].join(';') : '';
+    return [w.received, w.resting.sats, w.resting.count, w.unchecked.sats, w.unchecked.count, w.movedOn.sats, w.named.sats, w.mixed.sats, w.gap.sats, w.fees, w.off, read, past].join(',');
   }
   /** What reading the spends changed, in words. */
   function moneyChange(a, b) {
@@ -5331,10 +5350,36 @@
     box.appendChild(el('p', { 'class': 'hint', text: 'Fees on the way: ' + fmtInt(w.fees) + ' sat in ' + plural(w.txs, 'transaction') + '.' }));
     box.appendChild(el('p', { 'class': 'hint moneyclose', text: w.closes ? 'Received ' + btc(w.received) + ' = the places above + fees: everything that was received is accounted for.'
       : w.truncated ? 'Stopped after ' + fmtInt(w.coins) + ' coins: the numbers do not add up because the trail was cut short.' : 'Does not add up: received ' + btc(w.received) + ', accounted for ' + btc(w.sum) + ' (' + fmtInt(Math.abs(w.off)) + ' sat ' + (w.off > 0 ? 'unaccounted' : 'too many') + '). The data of a transaction disagrees with itself.' }));
+    var bw = w.beyond;
+    if (bw && (bw.txs || bw.stopped.count)) {                                                               // past the mixed spends: only a bracket, from what went in on each side
+      function range(lo, hi) { return lo === hi ? btc(hi) : S.fmtBtc(lo) + ' to ' + btc(hi); }
+      box.appendChild(u.head('Past the mixed spends', 'moneybeyond'));
+      box.appendChild(el('p', { 'class': 'hint', text: btc(bw.trail) + ' of these coins went into the mixed spends above. What came out of them is not known to be theirs, so each coin below shows the least and the most of it that can be this money: '
+                                                       + 'at the least what is left when every satoshi that came in from others sits in that coin, at the most all of it. A wide range means much came in from others. It is a range, not a share: nothing here says how the coins were split.' }));
+      var bgroup = function (label, bucket, color, tip) {
+        if (!bucket.count) return;
+        var by = MN.byWallet(bucket.rows, bw.trail, bw.hiTotal), chosen = idsOf(bucket.rows), dot = el('span', { text: '● ' }); dot.style.color = color;
+        box.appendChild(u.row(el('span', { 'class': 'rowtext' }, [dot, label + ' · ' + plural(bucket.count, 'coin') + ' in ' + plural(by.length, 'wallet')]), range(bucket.lo, bucket.hi), tip, function () { selectIds(chosen, label.toLowerCase()); }, undefined, undefined, chosen, color));
+        by.slice(0, 8).forEach(function (x) {
+          var n = state.graph.nodes.get(x.id), nm = (n && n.label) || (KNOWN[x.address] && KNOWN[x.address].label) || x.label || '', left = [nm || S.shortId(x.address, 8)];
+          if (nm) left.push(el('small', { 'class': 'mono', text: S.shortId(x.address, 6) }));
+          box.appendChild(u.row(el('span', { 'class': 'rowtext' }, left), range(x.lo, x.hi), x.address + readText(x.readAt) + ' · holds ' + btc(x.amount) + ' in all · select it and bring it into view', function () { findKeep(x.id); }, x.address, 'address', [x.id], color));
+        });
+        if (by.length > 8) box.appendChild(el('div', { 'class': 'hint', text: '… and ' + (by.length - 8) + ' more wallets' }));
+      };
+      bgroup('Could be resting', bw.resting, '#3ddc97', 'Unspent outputs past a mixed spend, with the least and the most that can be this money. Select these wallets');
+      bgroup('Could be not checked', bw.unchecked, '#9aa3ad', 'Outputs past a mixed spend that nobody asked the server about. Select these wallets');
+      bgroup('Could have moved on', bw.movedOn, '#ffa94d', 'Spent by a transaction that is not loaded: the trail is open here. Select these wallets');
+      bgroup('Could be in named wallets', bw.named, '#4da3ff', 'Paid to a wallet with a name that ends a trail. Select these wallets');
+      if (bw.gap.count) box.appendChild(el('p', { 'class': 'hint', text: 'Not in this graph: ' + range(bw.gap.lo, bw.gap.hi) + ' paid out by transactions that are only partly loaded.' }));
+      if (bw.stopped.count) box.appendChild(el('p', { 'class': 'hint', text: 'Not carried through ' + plural(bw.stopped.count, 'CoinJoin-like transaction') + ' (' + bw.stopped.rows.slice(0, 3).map(function (m) { return S.shortId(m.txid, 6); }).join(', ') + (bw.stopped.count > 3 ? ' …' : '') + '): the coins of several owners are mixed on purpose, so a range there would say nothing.' }));
+      box.appendChild(el('p', { 'class': 'hint', text: 'Past the mixed spends the fees are ' + range(bw.fees.lo, bw.fees.hi).replace(/ BTC$/, '') + ' BTC (' + plural(bw.txs, 'transaction') + ' followed).' + (bw.truncated ? ' Stopped early: the trail was cut short.' : '') }));
+    }
     var acts = [];
-    if (w.unchecked.count) { var ut = MN.txidsOf(w.unchecked.rows); acts.push(el('button', { type: 'button', id: 'btnMoneyCheck', text: 'Check ' + plural(w.unchecked.count, 'coin') + ' (' + plural(ut.length, 'request') + ')', title: 'Ask the server which outputs of ' + plural(ut.length, 'transaction') + ' are spent now',
-                                                                                         onclick: function () { readOpenEnds(ut, 'Check ' + plural(w.unchecked.count, 'coin')); } })); }
-    if (w.resting.count) { var rt = MN.txidsOf(w.resting.rows); acts.push(el('button', { type: 'button', id: 'btnMoneyRecheck', text: 'Check the resting coins again (' + plural(rt.length, 'request') + ')', title: 'A resting coin rests as of the time it was read: ask again whether it is still unspent',
+    var unRows = w.unchecked.rows.concat(bw ? bw.unchecked.rows : []), restRows = w.resting.rows.concat(bw ? bw.resting.rows : []);
+    if (unRows.length) { var ut = MN.txidsOf(unRows); acts.push(el('button', { type: 'button', id: 'btnMoneyCheck', text: 'Check ' + plural(unRows.length, 'coin') + ' (' + plural(ut.length, 'request') + ')', title: 'Ask the server which outputs of ' + plural(ut.length, 'transaction') + ' are spent now',
+                                                                                         onclick: function () { readOpenEnds(ut, 'Check ' + plural(unRows.length, 'coin')); } })); }
+    if (restRows.length) { var rt = MN.txidsOf(restRows); acts.push(el('button', { type: 'button', id: 'btnMoneyRecheck', text: 'Check the resting coins again (' + plural(rt.length, 'request') + ')', title: 'A resting coin rests as of the time it was read: ask again whether it is still unspent',
                                                                                           onclick: function () { readOpenEnds(rt, 'Check the resting coins'); } })); }
     if (acts.length) box.appendChild(el('div', { 'class': 'insp-actions' }, acts));
   }
@@ -6526,8 +6571,12 @@
   function reportMoney(w, refs) {
     function wallets(bucket) { return HoplineMoney.byWallet(bucket.rows).slice(0, 30).map(function (x) { var n = state.graph.nodes.get(x.id); return { address: x.address, name: (n && n.label) || (KNOWN[x.address] && KNOWN[x.address].label) || x.label || '', amount: x.amount, count: x.count, readAt: x.readAt }; }); }
     function place(bucket) { return { count: bucket.count, sats: bucket.sats, wallets: wallets(bucket), walletCount: HoplineMoney.byWallet(bucket.rows).length }; }
+    function bwallets(bucket, trail) { return HoplineMoney.byWallet(bucket.rows, trail, bw && bw.hiTotal).slice(0, 30).map(function (x) { var n = state.graph.nodes.get(x.id); return { address: x.address, name: (n && n.label) || (KNOWN[x.address] && KNOWN[x.address].label) || x.label || '', amount: x.amount, lo: x.lo, hi: x.hi, count: x.count, readAt: x.readAt }; }); }
+    function bplace(bucket, trail) { return { count: bucket.count, lo: bucket.lo, hi: bucket.hi, wallets: bwallets(bucket, trail), walletCount: HoplineMoney.byWallet(bucket.rows).length }; }
+    var bw = w.beyond, beyond = bw && (bw.txs || bw.stopped.count) ? { trail: bw.trail, txs: bw.txs, truncated: bw.truncated, fees: bw.fees, resting: bplace(bw.resting, bw.trail), unchecked: bplace(bw.unchecked, bw.trail), movedOn: bplace(bw.movedOn, bw.trail), named: bplace(bw.named, bw.trail),
+                                                                      gap: { count: bw.gap.count, lo: bw.gap.lo, hi: bw.gap.hi }, stopped: { count: bw.stopped.count, txids: bw.stopped.rows.slice(0, 20).map(function (m) { return m.txid; }) } } : null;
     return { refs: refs.map(routeName), received: w.received, coins: w.coins, txs: w.txs, fees: w.fees, resting: place(w.resting), unchecked: place(w.unchecked), movedOn: place(w.movedOn), named: place(w.named),
-             mixed: { count: w.mixed.count, sats: w.mixed.sats, foreign: w.mixed.foreign, txids: w.mixed.rows.slice(0, 20).map(function (m) { return m.txid; }) }, gap: { count: w.gap.count, sats: w.gap.sats },
+             mixed: { count: w.mixed.count, sats: w.mixed.sats, foreign: w.mixed.foreign, txids: w.mixed.rows.slice(0, 20).map(function (m) { return m.txid; }) }, gap: { count: w.gap.count, sats: w.gap.sats }, beyond: beyond,
              sum: w.sum, off: w.off, closes: w.closes, truncated: w.truncated };
   }
 
@@ -6559,16 +6608,16 @@
     var relayOn = !!($('reportRelay') && $('reportRelay').checked);
     var money = null, zone = null, patterns = null, losses = null;                                           // computed over what is on screen: the graph of the report is built from its own data
     try {
-      var sub = IO.fromJson(JSON.stringify(base)).graph, onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
+      var sub = IO.fromJson(JSON.stringify(base)).graph, subAn = AN.analyse(sub, {}), onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
       if (onScreen.length) {
-        var mw = HoplineMoney.where(sub, onScreen, { stop: state.auto.stopLabel ? stopName : null });
+        var mw = HoplineMoney.where(sub, onScreen, { stop: state.auto.stopLabel ? stopName : null, through: true, mix: coinjoinTx(subAn) });
         if (mw.received > 0 || mw.coins > 0) { money = reportMoney(mw, onScreen); zone = reportZone(mw, sub); }
       }
-      patterns = reportPatterns(HoplinePatterns.find(sub, AN.analyse(sub, {})));
+      patterns = reportPatterns(HoplinePatterns.find(sub, subAn));
       var victims = [], threats = [];
       sub.nodes.forEach(function (n) { if (n.type !== 'addr') return; if (n.tag === 'VICTIM') victims.push(n.id); else if (n.tag === 'THREAT') threats.push(n.id); });
       onScreen.forEach(function (id) { if (/^addr:/.test(id) && threats.indexOf(id) < 0 && victims.indexOf(id) < 0) threats.push(id); });
-      if (victims.length && threats.length) { var lr = HoplineLosses.find(sub, AN.analyse(sub, {}), { victims: victims, threats: threats }); if (lr.paid.length || lr.returned.length) losses = reportLosses(lr); }
+      if (victims.length && threats.length) { var lr = HoplineLosses.find(sub, subAn, { victims: victims, threats: threats }); if (lr.paid.length || lr.returned.length) losses = reportLosses(lr); }
     } catch (e) { money = zone = patterns = losses = null; }
     var peersLeft = false;                                                                // whether a peer was recorded and then left out, so that the report can say so
     if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
@@ -6581,6 +6630,11 @@
     if (trace && rf && rf.route.vertices.every(function (id) { return vis.nodes.has(id); })) {
       trace.route = { fromName: routeName(rf.route.from), toName: routeName(rf.route.to), viaHub: rf.route.viaHub.map(routeName),
                       steps: rf.route.steps.map(function (st) { return { txid: st.txid, time: st.time, nIn: st.nIn, nOut: st.nOut, coinOut: st.coinOut, merges: st.merges, loaded: st.loaded }; }) };
+    }
+    var basisSrc = exportSources();                                                                  // what each name rests on: the analyst's own basis, or the list with its date
+    if (trace && trace.handoffs && trace.handoffs.length) {
+      var annotated = IO.annotateHandoffs(trace.handoffs, basisSrc, state.graph);
+      trace.handoffs = trace.handoffs.map(function (r, i) { return Object.assign({}, r, { nameBasis: annotated[i].nameBasis || '' }); });
     }
     var loadedTx = base.nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }).length;
     var groups = traceOn() ? Array.from(state.trace.groups.values()).map(reportGroup).filter(Boolean) : [];
@@ -6595,7 +6649,7 @@
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
     var model = { title: title, preparedBy: by, generated: Date.now(), evidence: base, nodes: base.nodes, edges: base.edges,
                   analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
-                  dustSats: state.dustSats, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
+                  dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
     return RP.build(model).then(function (r) {
       download('hopline-report-' + stamp() + '.html', r.html, 'text/html;charset=utf-8');

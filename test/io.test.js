@@ -334,7 +334,7 @@ test('the node CSV names what each outside source said about a wallet in one cel
   g.upsertNode({ id: ID.addr('B'), type: 'addr', address: 'B', ext: { arkham: { found: false, at: 1700000000 } } });
   g.upsertNode({ id: ID.addr('C'), type: 'addr', address: 'C' });
   const rows = parseCsv(IO.toCsv(g, 'nodes')), col = rows[0].indexOf('ext_lookups');
-  assert.equal(IO.NODE_COLS.indexOf('op_return_parts'), IO.NODE_COLS.length - 1 - IO.SRC_COLS.length, 'added at the end (only the src_ columns come after it): the columns a script already reads stay where they were');
+  assert.equal(IO.NODE_COLS.indexOf('op_return_parts'), IO.NODE_COLS.length - 3 - IO.SRC_COLS.length, 'added at the end (only the src_ columns and the two basis columns come after it): the columns a script already reads stay where they were');
   assert.equal(IO.NODE_COLS.indexOf('ext_lookups') + 2, IO.NODE_COLS.indexOf('op_return_parts'), 'the two OP_RETURN columns follow the last column that existed before them');
   const by = (id) => rows.find((r) => r[0] === ID.addr(id))[col];
   assert.equal(by('A'), 'Arkham Intelligence: =HYPERLINK("http://x") · Hot (cex) [2023-11-14 22:13:20 UTC]', 'the cell starts with the source, never with the name, so a name that begins with = cannot start a formula');
@@ -342,13 +342,13 @@ test('the node CSV names what each outside source said about a wallet in one cel
   assert.equal(by('C'), '', 'a wallet nobody was asked about has an empty cell');
 });
 
-const noSrc = (line) => line.replace(/(,[^,]*){5}$/, '');                       // a row without its last five cells, the source_* columns added after "start"
+const noSrc = (line) => line.replace(/(,[^,]*){6}$/, '');                       // a row without its last six cells, the source_* columns and name_basis added after "start"
 test('handoffsCsv: the kind column says service, or named for a wallet a sanctions or ransomware list names', () => {
   const lines = IO.handoffsCsv([
     { kind: 'named', dir: 'deposit', service: 'Ransomware: Acme', address: 'bc1qlst', txid: 'ab'.repeat(32), time: 1650000000, amount: 100, outputs: 1, walletAddress: null, depth: 1, nIn: 1, nOut: 2, merges: false },
     { dir: 'withdrawal', service: 'Exchange', address: 'bc1qex', txid: 'cd'.repeat(32), time: 1650000000, amount: 5, outputs: 1, walletAddress: null, depth: 1, nIn: 1, nOut: 1, merges: false }]).split('\r\n');
-  assert.deepEqual(IO.HANDOFF_COLS.slice(-8, -5), ['kind', 'swap_memo', 'start'], 'added at the end, so the columns a script already reads stay where they were');
-  assert.deepEqual(IO.HANDOFF_COLS.slice(-5), ['source_list', 'source_licence', 'source_attribution', 'source_as_of', 'source_url'], 'and the source columns come after them');
+  assert.deepEqual(IO.HANDOFF_COLS.slice(-9, -6), ['kind', 'swap_memo', 'start'], 'added at the end, so the columns a script already reads stay where they were');
+  assert.deepEqual(IO.HANDOFF_COLS.slice(-6), ['source_list', 'source_licence', 'source_attribution', 'source_as_of', 'source_url', 'name_basis'], 'and the source columns, then the basis of the name, come after them');
   assert.ok(noSrc(lines[1]).endsWith(',false,named,,'), lines[1]);
   assert.ok(noSrc(lines[2]).endsWith(',false,service,,'), 'a row from before the kind existed is a service: ' + lines[2]);
 });
@@ -363,7 +363,7 @@ test('the reference that was picked survives an export and an import, and an id 
 test('handoffsCsv: a swap-memo row says so in its kind and leaves the amount and the service wallet empty', () => {
   const rows = [{ kind: 'swap', dir: 'deposit', service: 'Swap memo: into ETH.WBTC, paid out to 0xabc', address: null, txid: 'ef'.repeat(32), time: 1650000000, amount: null, outputs: 0, walletAddress: 'bc1qbefore', depth: 2, nIn: 1, nOut: 3, merges: false }];
   const line = noSrc(IO.handoffsCsv(rows).split('\r\n')[1]), cells = line.split(',');
-  assert.equal(cells[cells.length - 3], 'swap memo'); assert.equal(cells[cells.length - 2], '', 'the memo column is empty when the service is the memo'); assert.equal(cells[cells.length - 1], '');
+  assert.equal(cells[cells.length - 3], 'swap memo'); assert.equal(cells[cells.length - 2], '', 'the memo column is empty when the service is the memo'); assert.equal(cells[cells.length - 1], '');   // (the six columns after the start are cut off by noSrc)
   assert.ok(line.startsWith('deposit,"Swap memo: into ETH.WBTC, paid out to 0xabc",,'), line);
   assert.ok(line.includes(',1650000000,2022-04-15 05:20 UTC,,,0,bc1qbefore,2,1,3,false,'), 'no amount, neither in satoshis nor in BTC: ' + line);
 });
@@ -371,7 +371,7 @@ test('handoffsCsv: a swap-memo row says so in its kind and leaves the amount and
 test('handoffsCsv: the last column carries the swap memo noted on a service hand-off, and is empty for the rest', () => {
   const rows = [{ kind: 'service', dir: 'deposit', service: 'A service', address: 'bc1qsvc', txid: 'ab'.repeat(32), time: 1650000000, amount: 5, outputs: 1, walletAddress: null, depth: 1, nIn: 1, nOut: 2, merges: false,
                   memoText: 'Cross-chain request: ID 0xabababab...ababab' }];
-  assert.ok(IO.HANDOFF_COLS.indexOf('swap_memo') === IO.HANDOFF_COLS.length - 7);
+  assert.ok(IO.HANDOFF_COLS.indexOf('swap_memo') === IO.HANDOFF_COLS.length - 8);
   assert.ok(noSrc(IO.handoffsCsv(rows).split('\r\n')[1]).endsWith(',service,Cross-chain request: ID 0xabababab...ababab,'));
 });
 
@@ -439,7 +439,7 @@ test('GraphML: the src attributes and the lookups carry the sources, and the fil
   assert.ok(used.includes('OFAC SDN list (Bitcoin) - U.S. Treasury OFAC SDN list; licence: Public domain (U.S. government work); data as of 2026-10-28; https://sanctionslist.ofac.treas.gov/Home/SdnList'), used);
   assert.ok(used.includes('Ransomwhere - ransomwhe.re; licence: CC BY 4.0; credit: Jack Cable and contributors; data as of 2024-10-27') && used.includes('Built-in list'), used);
   assert.ok(!used.includes('own'), 'your own labels are not a source');
-  assert.ok(/<data key="g_field_groups">[^<]*ANALYST[^<]*label, note, tag[^<]*src_\* and ext_\*[^<]*HOPLINE INFERENCE[^<]*likely_change/.test(x), 'the legend says whose each group of fields is');
+  assert.ok(/<data key="g_field_groups">[^<]*ANALYST[^<]*label, note, basis[^<]*tag[^<]*src_\* and ext_\*[^<]*HOPLINE INFERENCE[^<]*likely_change/.test(x), 'the legend says whose each group of fields is');
   const a = x.slice(x.indexOf('<node id="addr:A">'), x.indexOf('</node>', x.indexOf('<node id="addr:A">')));
   assert.ok(a.includes('<data key="n_label">My suspect</data>') && a.includes('<data key="n_src_pack">OFAC SDN list (Bitcoin)</data>') && a.includes('<data key="n_src_sanctions">true</data>') && a.includes('<data key="n_src_as_of">2026-10-28</data>'));
   const declared = new Set([...x.matchAll(/<key id="([^"]+)"/g)].map((m) => m[1]));
@@ -530,10 +530,10 @@ test('hand-offs CSV: the source columns come after the start column, are filled 
   const { sources } = srcGraph(), c = (n) => IO.HANDOFF_COLS.indexOf(n);
   const rows = [HROW({ address: 'A', service: 'Ransomware: LockBit', kind: 'named' }), HROW({ address: 'C', service: 'My own name' })];
   const lines = IO.handoffsCsv(rows, { sources }).split('\r\n'), a = lines[1].split(','), b = lines[2].split(',');
-  assert.ok(c('source_list') > c('start') && IO.HANDOFF_COLS.slice(-5).join() === 'source_list,source_licence,source_attribution,source_as_of,source_url');
+  assert.ok(c('source_list') > c('start') && IO.HANDOFF_COLS.slice(-6).join() === 'source_list,source_licence,source_attribution,source_as_of,source_url,name_basis');
   assert.deepEqual([a[c('source_list')], a[c('source_licence')], a[c('source_as_of')]], ['OFAC SDN list (Bitcoin)', 'Public domain (U.S. government work)', '2026-10-28']);
-  assert.deepEqual(b.slice(c('source_list')), ['', '', '', '', ''], 'a name of your own: no source');
-  assert.deepEqual(IO.handoffsCsv(rows).split('\r\n')[1].split(',').slice(c('source_list')), ['', '', '', '', ''], 'no sources given: the columns are there and empty');
+  assert.deepEqual(b.slice(c('source_list')), ['', '', '', '', '', ''], 'a name of your own: no source');
+  assert.deepEqual(IO.handoffsCsv(rows).split('\r\n')[1].split(',').slice(c('source_list')), ['', '', '', '', '', ''], 'no sources given: the columns are there and empty');
 });
 
 test('fromJson returns when the file was made, or null when it does not say', () => {
@@ -584,4 +584,89 @@ test('JSON keeps the facts of a time window on a transaction and never the readi
   assert.equal(again.node(wal.id).ext, undefined, 'and a transaction source on a wallet is not kept');
   const rows = parseCsv(IO.toCsv(g, 'nodes')), col = rows[0].indexOf('ext_lookups'), row = rows.find((r) => r[rows[0].indexOf('id')] === ID.tx(t.txid));
   assert.match(row[col], /^Block data: not before about 2026-11-.. ..:..:.. UTC \(Time window\) \[/);
+});
+
+// ---- what a name rests on --------------------------------------------------------------------------------------------------------------------------------------
+test('nameBasis: the analyst\'s own label rests on the basis the analyst wrote, or is said to have none', () => {
+  const { g, sources } = srcGraph();
+  g.annotate(ID.addr('C'), 'Only mine', '');
+  assert.equal(IO.nameBasis(g.nodes.get(ID.addr('C')), sources).text, 'analyst: no basis recorded', 'a label with no basis: said so, and it is a gap');
+  assert.equal(IO.nameBasis(g.nodes.get(ID.addr('C')), sources).gap, true);
+  g.annotate(ID.addr('A'), 'My suspect', 'my hypothesis', 'Chainalysis report p. 4, 2026-11-02');
+  const a = IO.nameBasis(g.nodes.get(ID.addr('A')), sources);
+  assert.equal(a.analyst, 'analyst: Chainalysis report p. 4, 2026-11-02');
+  assert.ok(a.text.startsWith('analyst: Chainalysis report p. 4, 2026-11-02 | OFAC SDN list (Bitcoin): ') && a.text.includes('data as of 2026-10-28') && a.text.includes('licence Public domain'), a.text);
+  assert.ok(a.text.includes('Ransomwhere: ') && a.text.includes('data as of 2024-10-27'), 'every list that names it, each with its own date');
+  assert.equal(a.gap, false, 'every basis is recorded');
+  assert.equal(IO.nameBasis(g.nodes.get(ID.addr('B')), { claims: () => [] }).text, '', 'a wallet nobody named has no basis to state');
+  assert.equal(IO.nameBasis(g.nodes.get(ID.tx('t1')), sources).text, '', 'only wallets are named');
+  assert.equal(IO.nameBasis(null, sources).text, '');
+});
+
+test('nameBasis: an entry of the built-in list with no source and no date says so, and says where it comes from when it can', () => {
+  const g = new Graph();
+  g.upsertNode({ id: ID.addr('B'), type: 'addr', address: 'B' });
+  const claim = (extra) => Object.assign({ label: 'Some Swap Service', pack: '', category: 'Swap', url: '', note: '', sanctions: false }, extra);
+  const of = (extra) => IO.nameBasis(g.nodes.get(ID.addr('B')), { claims: () => [claim(extra)], packs: {} });
+  assert.deepEqual([of().text, of().gap], ['Built-in list: no source or date recorded', true]);
+  assert.deepEqual([of({ source: 'the service\'s own page', asOf: '2026-01-05' }).text, of({ asOf: '2026-01-05' }).gap], ['Built-in list: the service\'s own page, as of 2026-01-05', false]);
+  assert.equal(of({ asOf: '2026-01-05' }).text, 'Built-in list: as of 2026-01-05');
+  assert.equal(of({ source: 'an explorer page' }).text, 'Built-in list: an explorer page, no date recorded');
+  const pack = IO.nameBasis(g.nodes.get(ID.addr('B')), { claims: () => [{ label: 'x', pack: 'Mine', category: '', sanctions: false }], packs: { Mine: { source: 'a spreadsheet', licence: 'CC0' } } });
+  assert.deepEqual([pack.text, pack.gap], ['Mine: a spreadsheet, no date recorded, licence CC0', true], 'a pack with no date is a gap too');
+});
+
+test('nameBasis: a tag that only repeats what the lists say is not the analyst\'s, and the analyst\'s own tag is', () => {
+  const g = new Graph();
+  g.upsertNode({ id: ID.addr('X'), type: 'addr', address: 'X', tag: 'EXCH' });
+  g.upsertNode({ id: ID.addr('Y'), type: 'addr', address: 'Y', tag: 'THREAT' });
+  const sources = { claims: () => [{ label: 'Some exchange', pack: '', category: 'Exchange', sanctions: false, asOf: '2026-02-02' }], packs: {} };
+  assert.equal(IO.nameBasis(g.nodes.get(ID.addr('X')), sources).text, 'Built-in list: as of 2026-02-02', 'EXCH came from the list: it is the list that is the basis');
+  assert.equal(IO.nameBasis(g.nodes.get(ID.addr('Y')), sources).text, 'analyst: no basis recorded | Built-in list: as of 2026-02-02');
+});
+
+test('basis: annotate keeps it apart from the label and note, leaves it when not given, clears it when empty, and a file keeps it', () => {
+  const g = new Graph();
+  g.upsertNode({ id: ID.addr('A'), type: 'addr', address: 'A' });
+  assert.equal(g.annotate(ID.addr('A'), 'Name', 'note', '  Court filing ¶12  '), true);
+  assert.deepEqual([g.nodes.get(ID.addr('A')).label, g.nodes.get(ID.addr('A')).note, g.nodes.get(ID.addr('A')).basis], ['Name', 'note', 'Court filing ¶12']);
+  g.annotate(ID.addr('A'), 'Name 2', 'note 2');
+  assert.equal(g.nodes.get(ID.addr('A')).basis, 'Court filing ¶12', 'leaving it out leaves it as it was');
+  const back = IO.fromJson(IO.toJson(g)).graph;
+  assert.equal(back.nodes.get(ID.addr('A')).basis, 'Court filing ¶12', 'it survives a save and an open');
+  g.annotate(ID.addr('A'), 'Name 2', 'note 2', '   ');
+  assert.equal('basis' in g.nodes.get(ID.addr('A')), false, 'empty text clears it');
+  g.annotate(ID.addr('A'), 'Name 2', 'note 2', 'x'.repeat(500));
+  assert.equal(g.nodes.get(ID.addr('A')).basis.length, 300, 'at most 300 characters');
+});
+
+test('basis: the node CSV and GraphML carry the analyst\'s own basis and the one-line statement of what each name rests on, after the columns that existed', () => {
+  const { g, sources } = srcGraph();
+  g.annotate(ID.addr('A'), 'My suspect', 'my hypothesis', 'Chainalysis report p. 4'); g.annotate(ID.addr('C'), 'Only mine', '');
+  const rows = parseCsv(IO.toCsv(g, 'nodes', { sources })), c = (n) => rows[0].indexOf(n), by = (id) => rows.find((r) => r[0] === ID.addr(id));
+  assert.deepEqual(IO.NODE_COLS.slice(-3), ['src_all', 'basis', 'name_basis']);
+  assert.equal(by('A')[c('basis')], 'Chainalysis report p. 4');
+  assert.ok(by('A')[c('name_basis')].startsWith('analyst: Chainalysis report p. 4 | OFAC SDN list (Bitcoin): '), by('A')[c('name_basis')]);
+  assert.equal(by('C')[c('basis')], ''); assert.equal(by('C')[c('name_basis')], 'analyst: no basis recorded', 'a label with nothing behind it is said so in the file');
+  assert.equal(by('B')[c('name_basis')], 'Built-in list: no source or date recorded');
+  const x = IO.toGraphMl(g, { sources });
+  assert.ok(x.includes('<key id="n_basis" for="node" attr.name="basis"') && x.includes('<key id="n_name_basis" for="node" attr.name="name_basis"'));
+  const a = x.slice(x.indexOf('<node id="addr:A">'), x.indexOf('</node>', x.indexOf('<node id="addr:A">')));
+  assert.ok(a.includes('<data key="n_basis">Chainalysis report p. 4</data>') && a.includes('<data key="n_name_basis">analyst: Chainalysis report p. 4 | OFAC SDN list'), a);
+  const declared = new Set([...x.matchAll(/<key id="([^"]+)"/g)].map((m) => m[1]));
+  [...x.matchAll(/<data key="([^"]+)"/g)].forEach((m) => assert.ok(declared.has(m[1]), 'undeclared key ' + m[1]));
+});
+
+test('basis: a hand-off says what the name of its service wallet rests on, from the lists and from the analyst\'s own label', () => {
+  const { g, sources } = srcGraph();
+  g.annotate(ID.addr('A'), 'My suspect', '', 'Chainalysis report p. 4');
+  const rows = [HROW({ address: 'A', service: 'My suspect' }), HROW({ address: 'B', service: '=HYPERLINK("http://x")' }), HROW({ address: 'Z', service: 'Own name only' })];
+  const csv = IO.handoffsCsv(rows, { sources, graph: g }).split('\r\n'), last = (line) => parseCsv(line + '\r\n')[0].slice(-1)[0];
+  assert.ok(last(csv[1]).startsWith('analyst: Chainalysis report p. 4 | OFAC SDN list (Bitcoin): '), csv[1]);
+  assert.equal(last(csv[2]), 'Built-in list: no source or date recorded');
+  assert.equal(last(csv[3]), '', 'a wallet that is not on the canvas and on no list: nothing to state');
+  const plain = IO.handoffsCsv(rows, { sources }).split('\r\n');
+  assert.ok(last(plain[1]).startsWith('OFAC SDN list (Bitcoin): '), 'without the workspace graph the analyst\'s own label is not known');
+  const ann = IO.annotateHandoffs(rows, sources, g);
+  assert.ok(ann[0].nameBasis.startsWith('analyst: Chainalysis report p. 4 | OFAC') && ann[1].nameBasis === 'Built-in list: no source or date recorded');
 });

@@ -152,8 +152,30 @@
       var m = metaOf(k), asOf = k.asOf || m.asOf, bits = [k.category, asOf ? 'data as of ' + asOf : '', m.licence ? 'licence: ' + m.licence : '', k.sanctions ? 'sanctions list' : ''].filter(Boolean);
       return (k.pack || BUILTIN) + ': ' + k.label + (bits.length ? ' [' + bits.join('; ') + ']' : '');
     });
-    return { pack: c.pack || BUILTIN, label: c.label, category: c.category, url: c.url || pm.sourceUrl || '', note: c.note, licence: pm.licence || '', attribution: pm.attribution || '',
+    return { pack: c.pack || BUILTIN, label: c.label, category: c.category, url: c.url || pm.sourceUrl || '', note: c.note, licence: pm.licence || '', attribution: pm.attribution || '', source: c.source || pm.source || '',
              asOf: c.asOf || pm.asOf || '', sanctions: claims.some(function (k) { return k.sanctions === true; }), count: claims.length, all: all.join(' | ') };
+  }
+
+  /**
+   * What a name rests on, said apart from the name: { text, gap, analyst, lists }.
+   * The analyst's own label or tag rests on the basis the analyst wrote (a source, a link, a date), else it is said to have none. A name from a list rests on that list: its source, the date of its data and its licence;
+   * an entry of the built-in list that carries no source and no date says so. `gap` is true when anything that names the wallet has no recorded basis. A tag that only repeats what the lists say is not the analyst's.
+   * `sources` as for srcOf (claims, packs). A vertex with no name has none: { text: '' }.
+   */
+  function nameBasis(n, sources) {
+    var none = { text: '', gap: false, analyst: '', lists: '' };
+    if (!n || n.type !== 'addr') return none;
+    var claims = sources && typeof sources.claims === 'function' && n.address ? (sources.claims(n.address) || []).filter(function (c) { return c && !c.own; }) : [];
+    var own = !!n.label || (!!n.tag && !(claims.length && Tags.isFromLists(n, { claims: claims }))), bits = [], gap = false, analyst = '', lists = [];
+    if (own) { if (n.basis) analyst = 'analyst: ' + n.basis; else { analyst = 'analyst: no basis recorded'; gap = true; } bits.push(analyst); }
+    var meta = (sources && sources.packs) || {};
+    claims.forEach(function (c) {
+      var m = (c.pack && meta[c.pack]) || {}, asOf = c.asOf || m.asOf || '', src = c.source || m.source || '', text;
+      if (!c.pack) { text = BUILTIN + ': ' + (src || asOf ? [src, asOf ? 'as of ' + asOf : 'no date recorded'].filter(Boolean).join(', ') : 'no source or date recorded'); if (!src && !asOf) gap = true; }
+      else { text = c.pack + ': ' + [src, asOf ? 'data as of ' + asOf : 'no date recorded', m.licence ? 'licence ' + m.licence : ''].filter(Boolean).join(', '); if (!asOf) gap = true; }
+      lists.push(text);
+    });
+    return { text: bits.concat(lists).join(' | '), gap: gap, analyst: analyst, lists: lists.join(' | ') };
   }
 
   /** The lists that name the wallets among `nodes`, once each, with what each says about itself: [{ list, source, licence, attribution, asOf, sourceUrl }] (empty without `sources`). */
@@ -177,7 +199,7 @@
       return l.list + [l.source, l.licence && 'licence: ' + l.licence, l.attribution && 'credit: ' + l.attribution, l.asOf && 'data as of ' + l.asOf, l.sourceUrl].filter(Boolean).map(function (b, i) { return (i ? '; ' : ' - ') + b; }).join('');
     }).join(' | ');
   }
-  var JSON_ABOUT = 'Who said it. ANALYST (entered by the person who made this file): nodes[].label, note, tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): provenance.wallets and nodes[].ext. '
+  var JSON_ABOUT = 'Who said it. ANALYST (entered by the person who made this file): nodes[].label, note, basis (where the name the analyst gave a wallet comes from), tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): provenance.wallets and nodes[].ext. '
     + 'Hopline\'s own guesses (patterns, clusters, likely change) are not stored in this file. Everything else is on-chain data or arithmetic on it; '
     + 'nodes[].dataProtocol and dataParts are Hopline\'s reading of an OP_RETURN by fixed rules (a protocol is named by its marker and is not checked against that protocol\'s own ledger).';
   /**
@@ -209,7 +231,7 @@
                    'first_seen_unix', 'last_seen_unix', 'received_sat', 'sent_sat', 'degree', 'op_return_text', 'op_return_hex',
                    'tag', 'color', 'shape', 'ext_arkham_name', 'ext_arkham_type', 'ext_arkham_label',
                    'patterns', 'cluster', 'cluster_size', 'excluded_from_clustering', 'data_source', 'retrieved_unix', 'retrieved_utc', 'version', 'locktime', 'balance_sat', 'balance_pending_sat', 'balance_as_of_utc', 'ext_lookups', 'op_return_protocol', 'op_return_parts',
-                   'src_pack', 'src_label', 'src_category', 'src_url', 'src_note', 'src_licence', 'src_attribution', 'src_as_of', 'src_sanctions', 'src_count', 'src_all'];
+                   'src_pack', 'src_label', 'src_category', 'src_url', 'src_note', 'src_licence', 'src_attribution', 'src_as_of', 'src_sanctions', 'src_count', 'src_all', 'basis', 'name_basis'];
   /** The columns that say what a public list or a built-in list says about a wallet (src_*): not your label, tag or note (label, note, tag), and not a guess of Hopline's (patterns, cluster, likely_change). */
   var SRC_COLS = NODE_COLS.filter(function (c) { return c.indexOf('src_') === 0; });
   var EDGE_COLS = ['edge_id', 'txid', 'kind', 'source', 'source_label', 'target', 'target_label', 'amount_sat', 'amount_btc', 'time_unix', 'time_utc',
@@ -245,31 +267,38 @@
                         cell(an.patterns), cell(an.cluster), cell(an.clusterSize), cell(n.noCluster === true ? 'true' : ''),
                         cell(n.source), cell(n.fetchedAt), cell(n.fetchedAt != null ? Style.fmtTimeFull(n.fetchedAt) : ''), cell(n.version), cell(n.locktime),
                         cell(bal ? bal.confirmed : ''), cell(bal ? bal.pending : ''), cell(bal && n.statsAt != null ? Style.fmtTimeFull(n.statsAt) : ''), cell(lookupsText(n)), cell(protocolText(n)), cell(partsText(n)),
-                        cell(src.pack), cell(src.label), cell(src.category), cell(src.url), cell(src.note), cell(src.licence), cell(src.attribution), cell(src.asOf), cell(src.sanctions ? 'true' : ''), cell(src.count, true), cell(src.all)]));
+                        cell(src.pack), cell(src.label), cell(src.category), cell(src.url), cell(src.note), cell(src.licence), cell(src.attribution), cell(src.asOf), cell(src.sanctions ? 'true' : ''), cell(src.count, true), cell(src.all),
+                        cell(n.basis), cell(nameBasis(n, opts.sources).text)]));
       });
     }
     return lines.join('\r\n') + '\r\n';
   }
 
   // ---- service hand-offs ------------------------------------------------------------------------
-  var HANDOFF_COLS = ['direction', 'service', 'service_wallet', 'txid', 'time_unix', 'time_utc', 'amount_sat', 'amount_btc', 'outputs_to_service', 'wallet_before_or_after', 'transactions_from_reference', 'inputs', 'outputs', 'merges_inputs', 'kind', 'swap_memo', 'start', 'source_list', 'source_licence', 'source_attribution', 'source_as_of', 'source_url'];
+  var HANDOFF_COLS = ['direction', 'service', 'service_wallet', 'txid', 'time_unix', 'time_utc', 'amount_sat', 'amount_btc', 'outputs_to_service', 'wallet_before_or_after', 'transactions_from_reference', 'inputs', 'outputs', 'merges_inputs', 'kind', 'swap_memo', 'start', 'source_list', 'source_licence', 'source_attribution', 'source_as_of', 'source_url', 'name_basis'];
   /** What the lists say about the service wallet of a hand-off row, apart from the name the row shows (which may be your own label): { list, licence, attribution, asOf, url } or null. */
   function handoffSource(r, sources) {
     var s = r && r.address ? srcOf({ type: 'addr', address: r.address }, sources) : {};
     return s.pack ? { list: s.pack, licence: s.licence || '', attribution: s.attribution || '', asOf: s.asOf || '', url: s.url || '' } : null;
   }
   /** The rows of HoplineRoute.handoffs with a `source` on each: what the lists say about its wallet, or null (a name of your own, a swap memo, or no list). */
-  function annotateHandoffs(rows, sources) {
-    return (rows || []).map(function (r) { return Object.assign({}, r, { source: handoffSource(r, sources) }); });
+  function annotateHandoffs(rows, sources, graph) {
+    return (rows || []).map(function (r) { var o = Object.assign({}, r, { source: handoffSource(r, sources) }), b = handoffBasis(r, sources, graph); if (b) o.nameBasis = b.text; return o; });
+  }
+  /** What the name of a hand-off's service wallet rests on (see nameBasis): the analyst's own label counts when the workspace's graph is given; null without an address. */
+  function handoffBasis(r, sources, graph) {
+    if (!r || !r.address) return null;
+    var n = graph && graph.nodes ? graph.nodes.get(Model.ID.addr(r.address)) : null;
+    return nameBasis(n && n.type === 'addr' ? n : { type: 'addr', address: r.address }, sources);
   }
   /** The rows of HoplineRoute.handoffs as CSV (direction: deposit = into the wallet, withdrawal = out of it; kind: service, or named for a wallet a sanctions or ransomware list names). Names from lists are defused like any other text. */
   function handoffsCsv(rows, opts) {
-    var lines = [row(HANDOFF_COLS)], sources = opts && opts.sources;
+    var lines = [row(HANDOFF_COLS)], sources = opts && opts.sources, graph = opts && opts.graph;
     (rows || []).forEach(function (r) {
-      var hs = handoffSource(r, sources) || {};
+      var hs = handoffSource(r, sources) || {}, hb = handoffBasis(r, sources, graph) || {};
       lines.push(row([cell(r.dir), cell(r.service), cell(r.address), cell(r.txid), cell(r.time), cell(r.time != null ? Style.fmtTime(r.time) : ''), cell(r.amount, true), cell(r.amount == null ? null : Style.fmtBtc(r.amount), true),
                       cell(r.outputs, true), cell(r.walletAddress || ''), cell(r.depth, true), cell(r.nIn), cell(r.nOut), cell(r.merges), cell(r.kind === 'named' ? 'named' : r.kind === 'swap' ? 'swap memo' : 'service'), cell(r.memoText || ''), cell(r.from ? String(r.from).replace(/^(addr|tx):/, '') : ''),
-                      cell(hs.list), cell(hs.licence), cell(hs.attribution), cell(hs.asOf), cell(hs.url)]));
+                      cell(hs.list), cell(hs.licence), cell(hs.attribution), cell(hs.asOf), cell(hs.url), cell(hb.text || '')]));
     });
     return lines.join('\r\n') + '\r\n';
   }
@@ -301,11 +330,11 @@
                 ['tag', 'string'], ['color', 'string'], ['shape', 'string'], ['ext_arkham_name', 'string'], ['ext_arkham_type', 'string'],
                 ['patterns', 'string'], ['cluster', 'string'], ['cluster_size', 'int'], ['excluded_from_clustering', 'boolean'], ['balance', 'long'], ['ext_lookups', 'string'], ['op_return_protocol', 'string'], ['op_return_parts', 'string'],
                 ['src_pack', 'string'], ['src_label', 'string'], ['src_category', 'string'], ['src_url', 'string'], ['src_note', 'string'], ['src_licence', 'string'], ['src_attribution', 'string'],
-                ['src_as_of', 'string'], ['src_sanctions', 'boolean'], ['src_count', 'int'], ['src_all', 'string']];
+                ['src_as_of', 'string'], ['src_sanctions', 'boolean'], ['src_count', 'int'], ['src_all', 'string'], ['basis', 'string'], ['name_basis', 'string']];
   /** What a GraphML file says about itself (graph attributes, which Gephi shows apart, and NetworkX and yEd read): when, by what, from where, and which lists its src_* attributes came from. */
   var G_GRAPH = [['exported_utc', 'string'], ['generator', 'string'], ['data_source', 'string'], ['field_groups', 'string'], ['sources_used', 'string']];
-  var FIELD_GROUPS = 'Who said it. ANALYST (entered by the person who made this file): label, note, tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): src_* and ext_*. '
-    + 'HOPLINE INFERENCE (guesses from the chain, not facts): patterns, cluster, cluster_size, excluded_from_clustering, likely_change. Everything else is on-chain data or arithmetic on it; '
+  var FIELD_GROUPS = 'Who said it. ANALYST (entered by the person who made this file): label, note, basis (where the name the analyst gave a wallet comes from), tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): src_* and ext_*. '
+    + 'HOPLINE INFERENCE (guesses from the chain, not facts): patterns, cluster, cluster_size, excluded_from_clustering, likely_change. name_basis is the one-line statement of what each name rests on: the basis the analyst wrote, or the list with its source, the date of its data and its licence, or that none is recorded. Everything else is on-chain data or arithmetic on it; '
     + 'op_return_protocol and op_return_parts are Hopline\'s reading of an OP_RETURN by fixed rules (a protocol is named by its marker and is not checked against that protocol\'s own ledger).';
   var G_EDGE = [['kind', 'string'], ['txid', 'string'], ['amount', 'long'], ['amount_btc', 'string'], ['time', 'long'], ['time_utc', 'string'], ['spent', 'boolean'],
                 ['fiat_value', 'double'], ['fiat_currency', 'string'], ['fiat_price_per_btc', 'double'], ['fiat_basis', 'string'], ['likely_change', 'string']];
@@ -340,6 +369,7 @@
       data('n_', 'ext_lookups', lookupsText(n)); data('n_', 'op_return_protocol', protocolText(n)); data('n_', 'op_return_parts', partsText(n));
       data('n_', 'src_pack', src.pack); data('n_', 'src_label', src.label); data('n_', 'src_category', src.category); data('n_', 'src_url', src.url); data('n_', 'src_note', src.note);
       data('n_', 'src_licence', src.licence); data('n_', 'src_attribution', src.attribution); data('n_', 'src_as_of', src.asOf); if (src.sanctions) data('n_', 'src_sanctions', true); data('n_', 'src_count', src.count); data('n_', 'src_all', src.all);
+      data('n_', 'basis', n.basis); data('n_', 'name_basis', nameBasis(n, opts.sources).text);
       data('n_', 'patterns', an.patterns); data('n_', 'cluster', an.cluster); data('n_', 'cluster_size', an.clusterSize); if (n.noCluster === true) data('n_', 'excluded_from_clustering', true);
       out.push('    </node>');
     });
@@ -358,5 +388,5 @@
   }
 
   return { FORMAT: FORMAT, VERSION: VERSION, isFormat: isFormat, toJson: toJson, fromJson: fromJson, toCsv: toCsv, toGraphMl: toGraphMl,
-           defuse: defuse, xml: xml, NODE_COLS: NODE_COLS, SRC_COLS: SRC_COLS, EDGE_COLS: EDGE_COLS, handoffsCsv: handoffsCsv, HANDOFF_COLS: HANDOFF_COLS, annotateHandoffs: annotateHandoffs, listsUsed: listsUsed, listsText: listsText };
+           defuse: defuse, xml: xml, NODE_COLS: NODE_COLS, SRC_COLS: SRC_COLS, EDGE_COLS: EDGE_COLS, handoffsCsv: handoffsCsv, HANDOFF_COLS: HANDOFF_COLS, annotateHandoffs: annotateHandoffs, listsUsed: listsUsed, listsText: listsText, nameBasis: nameBasis };
 }));

@@ -1,4 +1,4 @@
-/* Built-in wallet labels (exchanges and services). They began as the list in the original Orion project by Kyle Honeycutt (public domain) and are kept here as a data file: edit it directly. A name is a claim, not proof. */
+/* Built-in wallet labels (exchanges and services). They began as the list in the original Orion project by Kyle Honeycutt (public domain) and are kept here as a data file: edit it directly. A name is a claim, not proof. An entry may say where it comes from and when, with "source" (a few words or a link) and "asOf" (YYYY-MM-DD); the report and the exports show them, and say "no source or date recorded" for an entry that has neither. */
 window.HOPLINE_KNOWN = {
   "bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h": {"label": "Binance Hot Wallet", "category": "Exchange"},
   "325gSHHe7UGvzEc9kGx43VqPboXUVwa26i": {"label": "FTX Hot Wallet", "category": "Exchange"},
