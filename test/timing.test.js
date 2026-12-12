@@ -429,3 +429,69 @@ test('a coinbase and a transaction that is not complete on the canvas have no gr
   const r = run(g);
   assert.equal(r, null, 'two complete transactions are under the three a group needs');
 });
+
+// ---- how common a habit is on this canvas ---------------------------------------------------------------------------------------------------------------
+const FINAL = 4294967295;
+// two groups of three transactions that all use version 1, no locktime and final sequences (not what Core does by default), among other wallets' single transactions:
+// `same` of the others do the same, `n` in all
+function crowd(n, same) {
+  const txs = [], odd = { version: 1, seq: FINAL };
+  [1, 2, 3].forEach((i) => txs.push(signed(i, 'aa', i * 600, odd)));
+  [4, 5, 6].forEach((i) => txs.push(signed(i, 'bb', i * 600, odd)));
+  for (let i = 0; i < n; i++) txs.push(signed(100 + i, 'o' + i, 100 + i * 10, i < same ? odd : null));
+  return txs;
+}
+const rowOf = (r, f) => r.rows.find((x) => x.feature === f);
+
+test('base: a habit two groups share is set against the other transactions on the canvas, never against their own', () => {
+  const r = run(build(crowd(12, 3))), c = r.habits.compare[0];
+  assert.equal(r.habits.canvasTransactions, 18, 'every loaded transaction counts, signed by a group or not');
+  assert.deepEqual([rowOf(c, 'version').a, rowOf(c, 'version').same, rowOf(c, 'version').base], ['v1', true, { n: 12, k: 3 }], 'the six of the two groups are not counted');
+  assert.deepEqual(rowOf(c, 'lock').base, { n: 12, k: 12 }, 'a locktime of none is what all twelve do');
+  assert.deepEqual(rowOf(c, 'sequence').base, { n: 12, k: 3 });
+  assert.deepEqual(rowOf(c, 'feeRate').base, { n: 12, k: 12 }, 'whole-number fee rates: every other transaction pays one');
+  assert.equal(rowOf(c, 'shape').base, undefined, 'a shape is not a habit with a base');
+  assert.deepEqual(c.combination, { a: 'v1|none|seq:ffffffff', b: 'v1|none|seq:ffffffff', same: true, base: { n: 12, k: 3 } }, 'all three together');
+  assert.equal(TM.comboText(c.combination.a), 'v1 · locktime none · sequence ffffffff');
+});
+
+test('base: the habits of a pair that links two trails carry their own base, and compareGroups gives the same numbers', () => {
+  const g = build(crowd(12, 3)), S1 = 'addr:' + adr('start1'), S2 = 'addr:' + adr('start2');
+  seen(g, 1, T0 + 520); seen(g, 4, T0 + 578);
+  g.nodes.get(ID.tx(tid(1))).time = T0 + 600; g.nodes.get(ID.tx(tid(4))).time = T0 + 600;
+  const link = run(g, { trails: new Map([[ID.tx(tid(1)), [S1]], [ID.tx(tid(4)), [S2]]]) }).trailLinks;
+  assert.deepEqual(link[0].pairs[0].habits.rows.find((x) => x.feature === 'version').base, { n: 12, k: 3 });
+  assert.deepEqual(link[0].pairs[0].habits.combination.base, { n: 12, k: 3 });
+  const one = TM.compareGroups(g, AN.analyse(g, {}), ID.addr(adr('aa')), ID.addr(adr('bb')), { sameBlock: false });
+  assert.deepEqual(one.habits.rows.find((x) => x.feature === 'sequence').base, { n: 12, k: 3 });
+  assert.deepEqual([one.habits.combination.same, one.habits.canvasTransactions], [true, 18]);
+});
+
+test('base: said in words, and too few other transactions to say is said instead of a percentage', () => {
+  assert.equal(TM.baseText({ n: 12, k: 3 }), '3 of 12 other transactions on this canvas do the same (25%)');
+  assert.equal(TM.baseText({ n: 12, k: 12 }), '12 of 12 other transactions on this canvas do the same (100%)');
+  assert.equal(TM.baseText({ n: 4, k: 1 }), 'only 4 other transactions on this canvas, too few to say how common it is');
+  assert.equal(TM.baseText({ n: 1, k: 0 }), 'only 1 other transaction on this canvas, too few to say how common it is');
+  assert.equal(TM.baseText(null), '');
+  const small = run(build(crowd(4, 1))).habits.compare[0];
+  assert.deepEqual(rowOf(small, 'version').base, { n: 4, k: 1 }, 'the numbers are still given: the words say they are too few');
+});
+
+test('base: a habit that differs has no base, and a canvas of only these two groups has none to give', () => {
+  const txs = [1, 2, 3].map((i) => signed(i, 'aa', i * 600, { version: 1 })).concat([4, 5, 6].map((i) => signed(i, 'bb', i * 600)));
+  const only = run(build(txs)).habits.compare[0];
+  assert.equal(rowOf(only, 'version').same, false);
+  assert.equal(rowOf(only, 'version').base, undefined, 'nothing is shared: nothing to set against');
+  assert.equal(rowOf(only, 'lock').base, undefined, 'no other transaction on the canvas: no base, not a base of 0');
+  assert.equal(only.combination.same, false);
+  assert.equal('base' in only.combination, false);
+});
+
+test('base: a transaction that merges several owners or has a different habit is among the others, and a coinbase is not a wallet', () => {
+  const txs = crowd(10, 0);
+  const g = build(txs);
+  const cb = { txid: tid(900), fee: 0, weight: 800, version: 1, locktime: 0, status: { confirmed: true, block_height: 1100, block_time: T0 + 100 }, vin: [{ txid: '0'.repeat(64), vout: 4294967295, sequence: FINAL, is_coinbase: true }], vout: [{ scriptpubkey_address: adr('miner'), scriptpubkey_type: 'v0_p2wpkh', value: 625000000 }] };
+  g.addTx(cb); g.refreshDerived();
+  const c = run(g).habits.compare[0];
+  assert.deepEqual(rowOf(c, 'version').base, { n: 10, k: 0 }, 'ten ordinary transactions, none with these habits; the coinbase is not counted');
+});

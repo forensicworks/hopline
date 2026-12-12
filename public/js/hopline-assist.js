@@ -526,6 +526,17 @@
     if (t.habits.compare.length > 10) limits.push('Only the first 10 of ' + t.habits.compare.length + ' comparisons of two groups are in this prompt.');
     var withPeer = !!(fs && fs.peersIncluded);
     function sp(a) { return Array.isArray(a) ? a : []; }
+    /** A shared habit with how many of the other transactions on the canvas do the same: "sequence ffffffff (common) (3 of 12 other transactions on the canvas do the same)". */
+    function sameLine(r) {
+      var b = r.base, min = typeof t.habits.minBase === 'number' ? t.habits.minBase : 10;
+      return r.feature + ' ' + r.a + (r.common ? ' (common)' : '') + (b ? (b.n < min ? ' (only ' + b.n + ' other transaction' + (b.n === 1 ? '' : 's') + ' on the canvas, too few to say how common it is)' : ' (' + b.k + ' of ' + b.n + ' other transactions on the canvas do the same)') : '');
+    }
+    /** The three settings together, when both groups have one of each: the combination and, when the groups share it, how many of the other transactions on the canvas have it too. */
+    function togetherLine(cb) {
+      if (!cb) return undefined;
+      var b = cb.base, min = typeof t.habits.minBase === 'number' ? t.habits.minBase : 10;
+      return cb.same ? 'version, locktime and sequence together: ' + cb.a + ' in both groups' + (b ? (b.n < min ? ' (only ' + b.n + ' other transaction' + (b.n === 1 ? '' : 's') + ' on the canvas, too few to say how common it is)' : ' (' + b.k + ' of ' + b.n + ' other transactions on the canvas do the same)') : '') : 'version, locktime and sequence together differ: ' + cb.a + ' against ' + cb.b;
+    }
     /** What the habits of the two groups of a linking pair say, or why they cannot be compared: so that no model needs to borrow the comparison of two other groups. */
     function habitsOfPair(h, nameA, nameB) {
       if (!h) return undefined;
@@ -533,7 +544,7 @@
       var rows = h.rows, list = function (f) { return rows.filter(f); }, known = list(function (r) { return r.missing; }).map(function (r) { return r.feature; });
       return { comparable: true,
                sharedHabitChanges: changeLines(h.changeMatches, nameA, nameB),
-               same: list(function (r) { return r.same; }).map(function (r) { return r.feature + ' ' + r.a + (r.common ? ' (common)' : ''); }),
+               same: list(function (r) { return r.same; }).map(sameLine), together: togetherLine(h.combination),
                differ: list(function (r) { return !r.same && !r.mixed && !r.missing; }).map(function (r) { return r.feature + ': ' + r.a + ' against ' + r.b; }),
                mixed: list(function (r) { return r.mixed; }).map(function (r) { return r.feature + ': ' + (r.a == null && r.b == null ? 'neither group has a single value' : r.a == null ? 'the first group has no single value (the other: ' + r.b + ')' : 'the second group has no single value (the other: ' + r.a + ')'); }),
                notKnown: known.length ? known : undefined, agreeingHabits: h.agree, agreeingCommonHabits: h.agreeCommon };
@@ -542,6 +553,7 @@
       rule: 'The timing block holds facts about when and how transactions were made. A first-seen time is a service\'s claim, a habit is a setting that many wallets share (those marked common say little), and two transactions close in time are a coincidence to weigh: say how strong a link is, how rare the match is, what would change your mind, and never name who is behind it. A pair close in time SUPPORTS a link; what weakens it is: a missing habit record, a single pair, a setting most wallets use, the first-seen times coming from different services, and a bursty spread (see considerations and expectedClosePairs). When asked what weakens or supports a link, say which way each fact points. gapSeconds is exact: use it and do not subtract the written times. startingPointsOfA and startingPointsOfB say which starting point of the trail (often one for each case) each transaction descends from; a pair with linksTwoStartingPoints true is the kind that links two cases, and a pair on one trail is expected. Never answer yes or no to whether two wallets or cases have the same operator: say what supports it, what limits it and what the evidence does not hold; the absence of a link in the evidence is not evidence of different operators. Groups tagged VICTIM are left out of the comparisons. Copy rows exactly when you quote them. For a question about the starting points or the cases, read linksBetweenStartingPoints first: a pair listed there is the evidence that connects two starting points, so never say there is none when one is listed. sharedHabitChanges lists a change of habit that two groups made the same way. shareWithDefaultSettings is the share of a group\'s transactions that use the settings most wallets use by default (0 means none). No wallet in common is the condition that makes a close pair a coincidence: it is never a weakness. A habit similarity between two groups that descend from the same starting point says nothing about a link between starting points: only linksBetweenStartingPoints does, and the habits of the two groups of a linking pair are in its habitsOfTheTwoGroups: when comparable is false, say they cannot be compared and do not use the comparison of two other groups in their place. '
             + 'No wallet in common says nothing about who owns the wallets: never say the owners are different or distinct. A feature listed under mixed is not a difference: only what is listed under differ differs. A pair close in time, even with every caveat read, does not make the data support the same operator: say what it supports and what it leaves open. '
             + 'A tag is the investigator\'s own mark: two wallets with the same tag are not thereby linked. Describe only the relations the evidence lists (a pair, a link between starting points, a shared habit change): never say that starting points, wallets or groups converged, merged or were joined unless a listed field says so. '
+            + 'After a shared habit, the count of other transactions on the canvas that do the same says how ordinary it is on this canvas: when most of them do, the habit says little, whether or not it is a default; when few do, it says more, and only as a similarity to weigh, never as proof of one hand. The canvas holds the transactions someone loaded, so a rate there is not a rate on the chain. '
             + 'A habit marked common is the default combination of version, locktime and sequence that Bitcoin Core and many wallets use; when a group\'s settings are not that combination, none of the three is marked, even though one of them (a locktime of none, for example) is ordinary on its own, so a habit that is not marked common is not for that reason unusual. '
             + 'sameBlock.expected is for all the loaded blocks together, never for one block: compare it with sameBlock.pairs, which counts the pairs in all of them.',
       linksBetweenStartingPoints: t.trailLinks == null ? undefined : t.trailLinks.map(function (l) {
@@ -573,7 +585,7 @@
           return { groups: c.groups, startingPointsOfGroupA: (c.trails || [[], []])[0], startingPointsOfGroupB: (c.trails || [[], []])[1], linksTwoStartingPoints: !!c.linksTwoTrails,
                    considerations: same.length ? ['both groups descend from the same starting point (' + same.join(', ') + '), so their similarity does not link two starting points'] : [],
                    sharedHabitChanges: changeLines(c.changeMatches, c.groups[0], c.groups[1]),
-                   same: c.rows.filter(function (r) { return r.same; }).map(function (r) { return r.feature + ' ' + r.a + (r.common ? ' (common)' : ''); }),
+                   same: c.rows.filter(function (r) { return r.same; }).map(sameLine), together: togetherLine(c.combination),
                    differ: c.rows.filter(function (r) { return !r.same && !r.mixed && !r.missing; }).map(function (r) { return r.feature + ': ' + r.a + ' against ' + r.b; }),
                    mixed: c.rows.filter(function (r) { return r.mixed; }).map(function (r) { return r.feature + ': ' + (r.a == null && r.b == null ? 'neither group has a single value' : r.a == null ? 'the first group has no single value (the other: ' + r.b + ')' : 'the second group has no single value (the other: ' + r.a + ')'); }),
                    notKnown: c.rows.some(function (r) { return r.missing; }) ? c.rows.filter(function (r) { return r.missing; }).map(function (r) { return r.feature; }) : undefined,

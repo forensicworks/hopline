@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from chains import addr, tid
-from helpers import selected, settle, show_findings
+from chains import IN, OUT, addr, tid, tx
+from helpers import open_query, selected, settle, show_findings
 from test_assistant_timing import groups_scene
 
 STATE = "window.__hopline.state"
@@ -101,3 +101,41 @@ def test_a_comparison_is_never_saved_in_the_file_and_clearing_the_workspace_forg
     assert tpage.locator("#inspBody .cmpcard").count() == 0, "the comparison asked for before is not remembered: only the button is offered"
     show_findings(tpage); settle(tpage)
     assert tpage.locator("#anFindings [data-group=compare]").count() == 0
+
+
+def habit_scene(page, mock, extra=2):
+    """Wallets aa and bb sign three transactions each, and `extra` more wallets one each, all with the same habits (version 2, no locktime, final sequence)."""
+    plan = [(1, "aa"), (2, "aa"), (3, "aa"), (4, "bb"), (5, "bb"), (6, "bb")] + [(7 + i, "o%d" % i) for i in range(extra)]
+    for n, who in plan:
+        tx(mock, n, [IN(200 + n, 0, who, 50000)], [OUT(who + "to%d" % n, 49600)])
+        r = mock.routes["/tx/" + tid(n)]
+        r.update({"version": 2, "locktime": 0})
+        for v in r["vin"]:
+            v["sequence"] = 4294967295
+    for n, _ in plan:
+        open_query(page, tid(n)); settle(page)
+
+
+def test_the_habits_say_how_many_other_transactions_on_the_canvas_do_the_same(tpage, mock):
+    habit_scene(tpage, mock)
+    pick(tpage, *wallets("aa", "bb"))
+    tpage.click("#inspBody button:has-text('Compare these two groups')"); settle(tpage)
+    t = tpage.locator("#inspBody .cmpcard").inner_text().replace("\n", " ")
+    assert "all three together: v2 \u00b7 locktime none \u00b7 sequence ffffffff \u2014 same" in t, t
+    assert "only 2 other transactions on this canvas, too few to say how common it is" in t, t
+    assert "sequence: ffffffff / ffffffff \u2014 same" in t and "lock: none / none \u2014 same" in t
+
+
+def test_the_habits_of_a_canvas_with_enough_others_are_counted(tpage, mock):
+    habit_scene(tpage, mock, extra=10)
+    pick(tpage, *wallets("aa", "bb"))
+    tpage.click("#inspBody button:has-text('Compare these two groups')"); settle(tpage)
+    t = tpage.locator("#inspBody .cmpcard").inner_text().replace("\n", " ")
+    assert "10 of 10 other transactions on this canvas do the same (100%)" in t, t
+
+
+def test_the_details_of_a_transaction_say_how_many_loaded_transactions_have_the_same_habits(tpage, mock):
+    habit_scene(tpage, mock)
+    pick(tpage, "tx:" + tid(1))
+    t = tpage.inner_text("#inspBody").replace("\n", " ")
+    assert "Wallet habits" in t and "the same combination on 8 of 8 loaded transactions on this canvas (100%)" in t, t
