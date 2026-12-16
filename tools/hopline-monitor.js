@@ -13,7 +13,8 @@
  * It asks an Esplora API (mempool.space by default, or your own with --api) about each wallet's totals; when they change it reads the newest transactions and writes one line to the log for each new
  * one (and for each that gets confirmed), then runs your command if you gave one. It remembers what it has seen in the state file, so stopping and starting it misses nothing and repeats nothing.
  *
- * The wallets file: one address a line, anything after # ignored (a name, for instance). A line that is not an address is skipped, not fatal: the other wallets are still watched, and a `skipped` event says
+ * The wallets file: one address a line; the text after # is that wallet's name (bc1q...  # Savings): it is written in each event of the wallet (`name`) and shown with it, here and in a Telegram message.
+ * A line that is not an address is skipped, not fatal: the other wallets are still watched, and a `skipped` event says
  * once which line it was, by its number and never by its text (it may be a key pasted by mistake).
  *
  * What the time in an event means: `at` is this machine's clock when the event was written, and `seenAt` the same moment in seconds: the first time THIS PROGRAM saw the transaction, which is never earlier than
@@ -46,18 +47,22 @@ function cleanAddress(a) {
   if (/^[13][a-km-zA-HJ-NP-Z1-9]{25,34}$/.test(a)) return a;
   return null;
 }
+/** The name after # on a wallets-file line: one line of at most 80 characters, with control and direction-changing characters turned into spaces. '' when there is none. */
+function cleanName(s) { return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).trim(); }
 /**
- * The addresses of a text file: one a line, anything after # ignored, blank lines and repeats dropped. Returns { list, bad: [line text], badAt: [{ line: number, key }] }. `key` stands for the line's text
- * (its number and the start of its hash), so that the same mistake can be recognised later without keeping the text.
+ * The addresses of a text file: one a line, the text after the first # is the wallet's name, blank lines and repeats dropped. Returns { list, names: { address: name }, bad: [line text], badAt: [{ line: number, key }] }.
+ * `key` stands for the line's text (its number and the start of its hash), so that the same mistake can be recognised later without keeping the text. Only a line that is an address gives a name:
+ * the comment of a line that is not (it may be a key pasted by mistake) is never kept. An address that is on two lines keeps the first name it was given.
  */
 function parseWallets(text) {
-  var list = [], bad = [], badAt = [];
+  var list = [], names = {}, bad = [], badAt = [];
   String(text || '').split(/\r?\n/).forEach(function (line, i) {
-    var t = line.replace(/#.*$/, '').trim(); if (!t) return;
+    var hash = line.indexOf('#'), t = (hash < 0 ? line : line.slice(0, hash)).trim(); if (!t) return;
     var a = cleanAddress(t); if (!a) { bad.push(t); badAt.push({ line: i + 1, key: (i + 1) + ':' + sha256(t).slice(0, 12) }); return; }
     if (list.indexOf(a) < 0) list.push(a);
+    var name = hash < 0 ? '' : cleanName(line.slice(hash + 1)); if (name && !names[a]) names[a] = name;
   });
-  return { list: list, bad: bad, badAt: badAt };
+  return { list: list, names: names, bad: bad, badAt: badAt };
 }
 
 // ---- the log ----------------------------------------------------------------------------------------------------------------------------------
@@ -97,7 +102,7 @@ function readEvents(file) { return readLines(file).map(function (l) { try { retu
 /** One event as a line of text. */
 function describe(e) {
   var t = e.at ? e.at.replace('T', ' ').replace(/\.\d+Z$/, 'Z') : '';
-  var w = e.wallet ? ' ' + short(e.wallet, 8) : '';
+  var w = e.wallet ? ' ' + short(e.wallet, 8) + (e.name ? ' (' + e.name + ')' : '') : '';
   switch (e.type) {
     case 'start': return t + w + ' START ' + btc(e.confirmed || 0) + ' confirmed' + (e.unconfirmed ? ', ' + btc(e.unconfirmed) + ' unconfirmed' : '') + ', ' + e.txCount + ' transactions';
     case 'tx': return t + w + ' NEW ' + short(e.txid, 8) + ' ' + (e.in ? 'in ' + btc(e.in) : '') + (e.in && e.out ? ', ' : '') + (e.out ? 'out ' + btc(e.out) : '') + ' (' + e.status + (e.height ? ' in block ' + e.height : '') + ')' + (e.baseline ? ' [already there at the start]' : '')
@@ -151,6 +156,7 @@ async function blockcypherOf(ctx, txid) {
 
 // ---- one check of one wallet -------------------------------------------------------------------------------------------------------------------
 function emit(ctx, ev) {
+  if (ev.wallet && ctx.names[ev.wallet] && !ev.name) ev = Object.assign({}, ev, { name: ctx.names[ev.wallet] });                  // the name from the wallets file travels with the event
   var line = appendEvent(ctx.log, ctx.tail, ev);
   if (!ctx.quiet || ev.type === 'error' || ev.type === 'gap' || ev.type === 'skipped') ctx.out(describe(line));
   ctx.events.push(line);
@@ -246,13 +252,13 @@ function saveState(file, state) {
 }
 
 /**
- * Check every wallet, once or until stopped. options: { wallets, skipped (the lines of the wallets file that were left out: [{ line, key }]), api, every (seconds), log, state, onEvent, blockcypher (true | false),
+ * Check every wallet, once or until stopped. options: { wallets, names ({ address: name } from the wallets file), skipped (the lines of the wallets file that were left out: [{ line, key }]), api, every (seconds), log, state, onEvent, blockcypher (true | false),
  * blockcypherApi, once, quiet, delay (ms between wallets), fetch, now, out, sleep, maxCycles, stop() }. Resolves { events, cycles, failed }.
  */
 async function run(options) {
   var o = Object.assign({ api: DEFAULT_API, every: 60, log: 'hopline-events.jsonl', state: 'hopline-monitor-state.json', delay: 400, fetch: globalThis.fetch, now: Date.now, out: function (s) { console.log(s); }, sleep: sleep }, options);
   var ctx = { fetch: o.fetch, now: o.now, out: o.out, sleep: o.sleep, api: String(o.api).replace(/\/+$/, ''), blockcypher: o.blockcypher ? String(o.blockcypherApi || BLOCKCYPHER_API).replace(/\/+$/, '') : '', onEvent: o.onEvent || '',
-              log: o.log, quiet: !!o.quiet, delay: o.delay, tail: logTail(o.log), state: loadState(o.state), events: [], children: [], failed: [], waitMore: 0 };
+              log: o.log, names: o.names || {}, quiet: !!o.quiet, delay: o.delay, tail: logTail(o.log), state: loadState(o.state), events: [], children: [], failed: [], waitMore: 0 };
   try { ctx.apiHost = new URL(ctx.api).host; } catch (e) { ctx.apiHost = ctx.api; }
   var cycles = 0, bad = 0;
   for (;;) {
@@ -281,7 +287,7 @@ const USAGE = 'Usage:\n'
 
 /** The command line as options, or { error } with what is wrong. */
 function parseArgs(argv) {
-  var o = { addresses: [], skipped: [], walletsFile: '', every: 60, api: DEFAULT_API, log: 'hopline-events.jsonl', state: 'hopline-monitor-state.json', onEvent: '', blockcypher: false, once: false, quiet: false };
+  var o = { addresses: [], names: {}, skipped: [], walletsFile: '', every: 60, api: DEFAULT_API, log: 'hopline-events.jsonl', state: 'hopline-monitor-state.json', onEvent: '', blockcypher: false, once: false, quiet: false };
   var i = 0, takes = { '--wallets': 'walletsFile', '--address': null, '--every': 'every', '--log': 'log', '--state': 'state', '--api': 'api', '--on-event': 'onEvent' };
   for (; i < argv.length; i++) {
     var a = argv[i];
@@ -299,7 +305,7 @@ function parseArgs(argv) {
   var wallets = [];
   if (o.walletsFile) {
     var text; try { text = fs.readFileSync(o.walletsFile, 'utf8'); } catch (e) { return { error: 'Cannot read ' + o.walletsFile + ': ' + e.message }; }
-    var p = parseWallets(text); wallets = p.list; o.skipped = p.badAt;                          // a line that is not an address is left out and said (by its number), the others are still watched
+    var p = parseWallets(text); wallets = p.list; o.names = p.names; o.skipped = p.badAt;                          // a line that is not an address is left out and said (by its number), the others are still watched
   }
   for (var k = 0; k < o.addresses.length; k++) { var c = cleanAddress(o.addresses[k]); if (!c) return { error: 'Not an address: ' + o.addresses[k] }; if (wallets.indexOf(c) < 0) wallets.push(c); }
   if (!wallets.length) return { error: o.skipped.length ? 'No wallets: no line of ' + o.walletsFile + ' is an address (line ' + o.skipped.slice(0, 5).map(function (s) { return s.line; }).join(', ') + (o.skipped.length > 5 ? ', ...' : '') + ').' : 'No wallets: give --wallets FILE or --address ADDR.' };
@@ -333,5 +339,5 @@ async function main(argv) {
 // The exit code is set, not forced: ending the process while connections are still closing makes Node abort on Windows. Each request asks for its connection to be closed, so nothing keeps it waiting.
 if (require.main === module) main(process.argv.slice(2)).then(function (code) { process.exitCode = code; }, function (e) { process.stderr.write('Failed: ' + (e && e.message ? e.message : e) + '\n'); process.exitCode = 1; });
 
-module.exports = { run: run, main: main, parseArgs: parseArgs, parseWallets: parseWallets, cleanAddress: cleanAddress, verifyLog: verifyLog, readEvents: readEvents, listLog: listLog, txidsOf: txidsOf, describe: describe,
+module.exports = { run: run, main: main, parseArgs: parseArgs, parseWallets: parseWallets, cleanAddress: cleanAddress, cleanName: cleanName, verifyLog: verifyLog, readEvents: readEvents, listLog: listLog, txidsOf: txidsOf, describe: describe,
                    fingerprint: fingerprint, effect: effect, appendEvent: appendEvent, logTail: logTail, lineHash: lineHash, ZERO: ZERO, MIN_EVERY: MIN_EVERY };

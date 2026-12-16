@@ -365,3 +365,40 @@ test('from the command line a wallets file with one wrong line still watches the
     assert.equal(fs.readFileSync(files.log, 'utf8').indexOf(secret), -1);
   });
 });
+
+test('parseWallets: the text after the first # is the wallet\'s name, cleaned and cut; the comment of a line that is not an address is never kept', () => {
+  const p = Mon.parseWallets('\ufeff' + A.toUpperCase() + '  #  Savings \t (cold) \r\n' + B + ' # a # b\r\n' + OTHER + '\r\nxpub6SECRET # a secret\r\n' + A + ' # a second name\r\n' + '1BoatSLRHtKNngkdXEeobR76b53LETtpyT # ' + 'x'.repeat(200) + '\r\n');
+  assert.deepEqual(p.list, [A, B, OTHER, '1BoatSLRHtKNngkdXEeobR76b53LETtpyT']);
+  assert.equal(p.names[A], 'Savings (cold)', 'spaces collapse, and the first name an address was given stays');
+  assert.equal(p.names[B], 'a # b', 'a # inside the name is part of it');
+  assert.equal(p.names[OTHER], undefined, 'no comment, no name');
+  assert.equal(p.names['1BoatSLRHtKNngkdXEeobR76b53LETtpyT'].length, 80, 'at most 80 characters');
+  assert.ok(!JSON.stringify(p.names).includes('secret'), 'the comment of a line that is not an address is nowhere in the names');
+  assert.deepEqual(p.badAt.map((b) => b.line), [4]);
+  assert.equal(Mon.cleanName('a\u202eb\u0007c'), 'a b c', 'a control or direction-changing character cannot hide part of a name');
+  assert.equal(Mon.cleanName(null), '');
+});
+
+test('the name after # travels with every event of that wallet, in the log, on screen and in the list; a wallet with no name has none; a changed name is used at the next run', async () => {
+  await scene(async ({ srv, dir, files, go }) => {
+    srv.add(A, srv.mk(1, { height: 900001, to: [[A, 10000]] }));
+    srv.add(B, srv.mk(2, { height: 900002, to: [[B, 20000]] }));
+    const wallets = path.join(dir, 'w.txt'), shown = [];
+    const pass = (text, extra) => { fs.writeFileSync(wallets, text); const o = Mon.parseArgs(['--wallets', wallets]); return go(Object.assign({ wallets: o.wallets, names: o.names, skipped: o.skipped, quiet: false, out: (s) => shown.push(s) }, extra)); };
+    const first = await pass(A.toUpperCase() + '  #  Savings (cold)\r\n' + B + '\r\nxpub6SECRET # keep this out of everything\r\n');
+    assert.deepEqual(types(first), ['skipped', 'start', 'start']);
+    const [, startA, startB] = first.events;
+    assert.equal(startA.name, 'Savings (cold)');
+    assert.ok(!('name' in startB), 'a wallet with no name has no name field');
+    assert.match(Mon.describe(startA), /bc1qaaaa…aaaaaaaa \(Savings \(cold\)\) START/);
+    assert.ok(shown.some((s) => /bc1qaaaa…aaaaaaaa \(Savings \(cold\)\) START/.test(s)) && shown.some((s) => /bc1qbbbb…bbbbbbbb START/.test(s)), 'said on screen with the name');
+    srv.add(A, srv.mk(3, { confirmed: false, to: [[A, 7000]] }));
+    const next = await pass(A + ' # Savings, renamed\n' + B + '\n');
+    assert.deepEqual(types(next), ['tx']);
+    assert.equal(next.events[0].name, 'Savings, renamed', 'the file is read at each run, so a name that was changed is used from the next event');
+    assert.equal(Mon.verifyLog(files.log).ok, true, 'the name is part of the line that is hashed');
+    const log = fs.readFileSync(files.log, 'utf8');
+    assert.ok(!log.includes('keep this out') && !log.includes('xpub6SECRET') && !shown.join('\n').includes('keep this out'), 'the comment of a line that is not an address is nowhere');
+    assert.match(Mon.listLog(files.log), /\(Savings \(cold\)\) START/);
+  });
+});
