@@ -670,3 +670,20 @@ test('basis: a hand-off says what the name of its service wallet rests on, from 
   const ann = IO.annotateHandoffs(rows, sources, g);
   assert.ok(ann[0].nameBasis.startsWith('analyst: Chainalysis report p. 4 | OFAC') && ann[1].nameBasis === 'Built-in list: no source or date recorded');
 });
+
+// ---- the workspace name in front of a file name -------------------------------------------------------------------------------------------------------------
+
+test('fileStem and fileName: a name goes in front of the file name with an underscore, safe on every system; nothing left means the plain name', () => {
+  const base = 'hopline-20261216-1530.json';
+  assert.equal(IO.fileName('client', base), 'client_hopline-20261216-1530.json');
+  assert.equal(IO.fileName('  Acme Corp / Case #12 ', base), 'Acme_Corp_Case_12_' + base, 'spaces, slashes and # become one _');
+  assert.equal(IO.fileName('../../etc', base), 'etc_' + base, 'no way out of the folder');
+  assert.equal(IO.fileName('\u202eevil\u202c', base), 'evil_' + base, 'a direction-changing character cannot hide the end of a name');
+  assert.equal(IO.fileName('Müller & Söhne', base), 'Müller_Söhne_' + base, 'letters of any script stay');
+  assert.equal(IO.fileName('客户-案件 7', base), '客户-案件_7_' + base);
+  assert.equal(IO.fileName('.hidden', base), 'hidden_' + base, 'never a hidden file');
+  ['', '   ', '...', '--', '/', null, undefined].forEach((x) => assert.equal(IO.fileName(x, base), base, JSON.stringify(x) + ' leaves the plain name'));
+  assert.equal(IO.fileStem('a'.repeat(60)).length, 40, 'at most 40 characters');
+  assert.ok(!/[\\/:*?"<>|\s]/.test(IO.fileStem('a\\b/c:d*e?f"g<h>i|j k')), 'nothing a file system refuses');
+  assert.equal(IO.fileStem(12345), '12345', 'a number is text');
+});

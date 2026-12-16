@@ -223,6 +223,99 @@
    *   docHash   the SHA-256 of the whole file with the document hash itself written as 64 zeros (strict: it covers every
    *             word of the report, so any edit to the readable part shows, and so does re-saving it with other line endings)
    */
+  /**
+   * What the report says, sorted by how it is known: read from the chain, worked out from what was read, guessed by a rule, or said by someone. Each row is a statement the report makes with
+   * what it rests on and what would weaken it, all counted from this model (what is in the report, so what was left out is not in it). No score: a row says what it rests on, not how sure to be.
+   * Returns [{ level, title, intro, rows: [{ what, rests, weakens: [text] }] }], the levels that have a row, in that order.
+   */
+  var LEVELS = [
+    { level: 'chain', title: 'Read from the chain', intro: 'Facts the data source returned, as of the time each was fetched. They are as good as the source.' },
+    { level: 'worked', title: 'Worked out from what was read', intro: 'Arithmetic and following spends on those facts. Nothing is guessed, but it holds only as far as what was loaded goes.' },
+    { level: 'guess', title: 'Guessed by a rule', intro: 'Shapes and habits that point somewhere. Each rule can be wrong, and ordinary software produces the same shapes: these are things to look at, not leads.' },
+    { level: 'claim', title: 'Said by someone', intro: 'A name, a note or an outside look-up is somebody\'s claim, a list\'s, a service\'s or the analyst\'s. It is not on the chain.' }
+  ];
+  function ledger(model) {
+    var nodes = model.nodes || [], edges = model.edges || [], an = model.analysis || { tx: {}, chains: [], clusters: [], skipped: {} }, out = { chain: [], worked: [], guess: [], claim: [] };
+    var txs = nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }), stubs = nodes.filter(function (n) { return n.type === 'tx' && !n.loaded; }).length;
+    var ins = new Map(), outs = new Map();
+    edges.forEach(function (e) { if (e.kind === 'out') outs.set(e.source, (outs.get(e.source) || 0) + 1); else if (e.kind === 'in') ins.set(e.target, (ins.get(e.target) || 0) + 1); });
+    var partial = txs.filter(function (n) { return typeof n.nIn === 'number' && typeof n.nOut === 'number' && ((ins.get(n.id) || 0) < n.nIn || (outs.get(n.id) || 0) < n.nOut); }).length;
+    var unconf = txs.filter(function (n) { return n.confirmed === false; }).length;
+    var bt = function (sats) { return Style.fmtBtc(sats) + ' BTC'; };
+
+    if (txs.length) {
+      var hosts = {}, fetched = txs.map(function (n) { return n.fetchedAt; }).filter(function (x) { return x != null; });
+      txs.forEach(function (n) { if (n.source) hosts[host(n.source)] = true; });
+      var weak = [];
+      if (stubs) weak.push(plural(stubs, 'more transaction') + ' named by these ' + (stubs === 1 ? 'was' : 'were') + ' not loaded: nothing here says what ' + (stubs === 1 ? 'it holds' : 'they hold') + '.');
+      if (partial) weak.push(plural(partial, 'transaction') + (partial === 1 ? ' is' : ' are') + ' loaded with only some of its inputs or outputs (a canvas link keeps only what was on screen): nothing is concluded from ' + (partial === 1 ? 'it' : 'them') + '.');
+      if (unconf) weak.push(plural(unconf, 'transaction') + (unconf === 1 ? ' is' : ' are') + ' not confirmed yet, so ' + (unconf === 1 ? 'it' : 'they') + ' can still change or drop out.');
+      if (model.leftOut && model.leftOut.left > 0) weak.push(fmtInt(model.leftOut.left) + ' vertices of the workspace were not on screen and are not in this report.');
+      weak.push('A mistake or a delay of the source is not checked here; "unspent" means unspent when its status was last read.');
+      out.chain.push({ what: plural(txs.length, 'transaction') + ' with their amounts, times and which output was spent by which transaction.',
+                       rests: (Object.keys(hosts).length ? Object.keys(hosts).join(', ') : 'a data source that was not recorded') + (fetched.length ? ', fetched between ' + t(Math.min.apply(null, fetched)) + ' and ' + t(Math.max.apply(null, fetched)) : '') + '.', weakens: weak });
+    }
+
+    var mo = model.money;
+    if (mo && (mo.received > 0 || mo.coins > 0)) {
+      var wk = [];
+      if (mo.unchecked && mo.unchecked.count) wk.push(plural(mo.unchecked.count, 'coin') + ' (' + bt(mo.unchecked.sats) + ') ' + (mo.unchecked.count === 1 ? 'was' : 'were') + ' not checked: nobody asked the server whether ' + (mo.unchecked.count === 1 ? 'it is' : 'they are') + ' spent.');
+      if (mo.resting && mo.resting.count) wk.push('Resting means unspent when the spends were read, at the time shown beside it, not now.');
+      if (mo.mixed && mo.mixed.count) wk.push(plural(mo.mixed.count, 'transaction') + ' spent these coins together with ' + bt(mo.mixed.foreign) + ' from others: the exact ledger stops there' + (mo.beyond ? ' and the part past it is a range for each coin, not a split' : '') + '.');
+      if (mo.gap && mo.gap.count) wk.push(plural(mo.gap.count, 'coin') + ' went to outputs the report does not hold.');
+      if (mo.closes === false) wk.push('What was received does not equal what is accounted for' + (mo.off ? ' (' + bt(Math.abs(mo.off)) + ' apart)' : '') + (mo.truncated ? '; the run was cut short at its limit' : '') + '.');
+      out.worked.push({ what: bt(mo.received) + ' reached ' + ((mo.refs || []).join(', ') || 'the reference') + '; where each of ' + plural(mo.coins, 'coin') + ' is now.',
+                        rests: 'The transactions in this report, followed coin by coin: each step is the transaction that spent the coin before it, never a match of addresses.', weakens: wk });
+    }
+    var tr = model.trace;
+    if (tr && tr.route && tr.route.steps) {
+      var rt = tr.route, merges = rt.steps.filter(function (st) { return st.merges; }).length, nl = rt.steps.filter(function (st) { return st.loaded === false; }).length, wr = [];
+      if (rt.viaHub && rt.viaHub.length) wr.push('Only found across ' + rt.viaHub.join(', ') + ', a service wallet that mixes everyone\'s coins: this is not evidence of a link.');
+      if (merges) wr.push(plural(merges, 'step') + ' merge' + (merges === 1 ? 's' : '') + ' many inputs, where coins of other origins join.');
+      if (nl) wr.push(plural(nl, 'step') + (nl === 1 ? ' is' : ' are') + ' not loaded and known only from the spends on either side.');
+      wr.push('A route shows that the money could have travelled that way, not that it did, and not that one person moved it.');
+      out.worked.push({ what: 'A route from ' + rt.fromName + ' to ' + rt.toName + ' through ' + plural(rt.steps.length, 'transaction') + '.', rests: 'Each step is the transaction that spent the coin before it.', weakens: wr });
+    }
+    if (tr && tr.handoffs && tr.handoffs.length) out.worked.push({ what: plural(tr.handoffs.length, 'place') + ' where the trail meets a wallet that a list names as a service.', rests: 'The spends into and out of that wallet; that it is a service is a name, a claim listed under Said by someone.',
+                                                                     weakens: ['A deposit address of a service is not the service\'s own wallet: what happened inside the service is not on the chain.'] });
+
+    var flagged = txs.filter(function (n) { return (an.tx[n.id] || { flags: [] }).flags.length; }), kinds = {};
+    flagged.forEach(function (n) { an.tx[n.id].flags.forEach(function (f) { kinds[f.short] = (kinds[f.short] || 0) + 1; }); });
+    if (flagged.length) out.guess.push({ what: plural(flagged.length, 'transaction') + ' carry a pattern: ' + Object.keys(kinds).sort().map(function (k) { return k + ' ' + kinds[k]; }).join(', ') + '.',
+                                         rests: 'Rules over the loaded transactions, listed under Method and limits.', weakens: ['Ordinary software produces the same shapes, and a pattern says nothing about who is behind it.'] });
+    if (an.chains.length) out.guess.push({ what: plural(an.chains.length, 'possible peel chain') + '.', rests: 'A run of linked one-input, two-output transactions whose small output is the payment.', weakens: ['An ordinary wallet paying from one coin looks the same.'] });
+    var changeTx = txs.filter(function (n) { return (an.tx[n.id] || {}).change; }), one = changeTx.filter(function (n) { return an.tx[n.id].change.reasons.length === 1; }).length, poss = changeTx.filter(function (n) { return an.tx[n.id].change.confidence !== 'high'; }).length;
+    if (changeTx.length) out.guess.push({ what: plural(changeTx.length, 'output') + ' named as the likely change' + (poss ? ' (' + poss + ' of them only possible)' : '') + '.', rests: 'The reasons listed beside each, which are signs, not proof.',
+                                          weakens: [one ? plural(one, 'guess') + ' rest' + (one === 1 ? 's' : '') + ' on one sign only.' : '', 'A payment that is also a round amount, or a wallet that pays itself, breaks it.'].filter(Boolean) });
+    if (an.clusters.length) {
+      var sk = an.skipped || {};
+      out.guess.push({ what: plural(an.clusters.length, 'address cluster') + '.', rests: 'The common-input rule: addresses spent together as inputs of one transaction usually share an owner.',
+                       weakens: ['A CoinJoin, a PayJoin or a shared wallet breaks it' + (sk.coinjoin || sk.excluded ? ' (' + (sk.coinjoin || 0) + ' CoinJoin-like and ' + (sk.excluded || 0) + ' excluded by hand were left out)' : '') + '.'] });
+    }
+    var zn = model.zone;
+    if (zn && zn.n > 0) out.guess.push({ what: 'The time of day of ' + plural(zn.n, 'event') + ' in which the money moved, read as the local time of whoever sent them.', rests: 'The block time or, where a service was asked, the time it first saw the transaction.',
+                                         weakens: ['A block time is the miner\'s, not the sender\'s; a script, a shift pattern or travel looks different, and a few events say little.'] });
+    var pt = model.patterns, np = pt ? pt.test.length + pt.handoff.length + pt.split.length : 0;
+    if (np) out.guess.push({ what: plural(np, 'shape') + ' that are common in ordinary use (test payment, hand-off before confirming, split and collect).', rests: 'Rules over the amounts and the order of the transactions.', weakens: ['They are context, not findings: each is a thing to look at.'] });
+
+    var wallets = nodes.filter(function (n) { return n.type === 'addr'; }), noted = wallets.filter(function (n) { return n.label || n.tag || n.note || (model.known && model.known(n.address)); });
+    if (noted.length) {
+      var gaps = 0, disagree = 0;
+      noted.forEach(function (n) { var b = typeof model.nameBasis === 'function' ? model.nameBasis(n) : null; if (b && b.gap) gaps++; if (typeof model.disagree === 'function' && model.disagree(n.address)) disagree++; });
+      var wc = [];
+      if (gaps) wc.push(plural(gaps, 'name') + ' rest' + (gaps === 1 ? 's' : '') + ' on nothing recorded (no basis, or no source or date).');
+      if (disagree) wc.push(plural(disagree, 'wallet') + ' ' + (disagree === 1 ? 'is' : 'are') + ' named differently by different lists.');
+      wc.push('A name is a claim: a wallet can be reused, sold or mislabelled.');
+      out.claim.push({ what: plural(noted.length, 'wallet') + ' with a name, a tag or a note.', rests: 'The basis the analyst wrote, or the list that gives it with the date of its data (see the table of labelled wallets).', weakens: wc });
+    }
+    var lk = lookupInfo(model);
+    if (lk) out.claim.push({ what: plural(lk.rows.length, 'answer') + ' from outside look-up services.', rests: 'Each wallet was sent to the service on request, one at a time.', weakens: ['It is the service\'s claim, shown with the service and the time; it is not on the chain.'] });
+    var te = timeInfo(model);
+    if (te) out.claim.push({ what: plural(te.rows.length, 'first-seen time') + ' asked of an outside service.', rests: 'What the service recorded when it saw the transaction on the network.', weakens: ['A service that saw it late, or has no record, says nothing about when it was sent.'] });
+
+    return LEVELS.map(function (l) { return { level: l.level, title: l.title, intro: l.intro, rows: out[l.level] }; }).filter(function (l) { return l.rows.length; });
+  }
+
   var ZERO = new Array(65).join('0'), DOC_P = '<p class="hash" id="document-hash">' + ZERO + '</p>';
   function build(model) {
     var text = evidenceText(model.evidence);
@@ -264,6 +357,16 @@
       + '<tr><th>Time span</th><td>' + (times.length ? esc(t(Math.min.apply(null, times))) + ' to ' + esc(t(Math.max.apply(null, times))) : 'no confirmed transaction') + '</td></tr>'
       + '<tr><th>Data source</th><td>' + (Object.keys(sources).length ? Object.keys(sources).map(function (k) { return esc(k) + ' (' + plural(sources[k], 'transaction') + ')'; }).join(', ') : 'not recorded') + (fetched.length ? '; fetched between ' + esc(t(Math.min.apply(null, fetched))) + ' and ' + esc(t(Math.max.apply(null, fetched))) : '') + '</td></tr>'
       + (model.fiatNote ? '<tr><th>Fiat values</th><td>' + esc(model.fiatNote) + '</td></tr>' : '') + '</table>');
+
+    var lg = ledger(model);
+    if (lg.length) {
+      h.push('<h2>What the evidence supports</h2><p class="hint">The statements of this report by how each is known, with what it rests on and what would weaken it, counted from what is in this report. It is not a score: a row says what to check, not how sure to be.</p>');
+      lg.forEach(function (l) {
+        h.push('<h3>' + esc(l.title) + '</h3><p class="hint">' + esc(l.intro) + '</p><table class="ledger"><tr><th>What the report says</th><th>It rests on</th><th>What would weaken it</th></tr>');
+        l.rows.forEach(function (r) { h.push('<tr><td>' + esc(r.what) + '</td><td>' + esc(r.rests) + '</td><td><ul class="reasons">' + r.weakens.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul></td></tr>'); });
+        h.push('</table>');
+      });
+    }
 
     h.push('<h2>Key findings</h2>');
     var flagged = txs.filter(function (n) { return (an.tx[n.id] || { flags: [] }).flags.length; });
@@ -506,5 +609,5 @@
     return h.join('\n');
   }
 
-  return { build: build, render: render, analysisFor: analysisFor, esc: esc, evidenceText: evidenceText, sha256Hex: sha256Hex, ZERO: ZERO };
+  return { build: build, render: render, ledger: ledger, analysisFor: analysisFor, esc: esc, evidenceText: evidenceText, sha256Hex: sha256Hex, ZERO: ZERO };
 }));
