@@ -181,7 +181,7 @@ test('two wallets in the file: each one\'s events arrive, each named by the comm
   const saved = {}; ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_API', 'HOPLINE_WALLETS'].forEach((k) => { saved[k] = process.env[k]; });
   Object.assign(process.env, settings(tg, { HOPLINE_WALLETS: wallets }));
   try {
-    fs.writeFileSync(wallets, '﻿' + A + ' # First one\r\n' + B + '   # Second one\r\n');
+    fs.writeFileSync(wallets, '\ufeff' + A + ' # First one\r\n' + B + '   # Second one\r\n');
     const T1 = '11'.repeat(32), T2 = '22'.repeat(32);
     const tx = (txid, to, inn) => ({ txid: txid, fee: 300, status: { confirmed: false }, vin: [{ prevout: { scriptpubkey_address: OLD, value: inn + 300 } }], vout: [{ scriptpubkey_address: to, value: inn }] });
     let phase = 0;

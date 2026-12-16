@@ -367,7 +367,7 @@ test('from the command line a wallets file with one wrong line still watches the
 });
 
 test('parseWallets: the text after the first # is the wallet\'s name, cleaned and cut; the comment of a line that is not an address is never kept', () => {
-  const p = Mon.parseWallets('﻿' + A.toUpperCase() + '  #  Savings \t (cold) \r\n' + B + ' # a # b\r\n' + OTHER + '\r\nxpub6SECRET # a secret\r\n' + A + ' # a second name\r\n' + '1BoatSLRHtKNngkdXEeobR76b53LETtpyT # ' + 'x'.repeat(200) + '\r\n');
+  const p = Mon.parseWallets('\ufeff' + A.toUpperCase() + '  #  Savings \t (cold) \r\n' + B + ' # a # b\r\n' + OTHER + '\r\nxpub6SECRET # a secret\r\n' + A + ' # a second name\r\n' + '1BoatSLRHtKNngkdXEeobR76b53LETtpyT # ' + 'x'.repeat(200) + '\r\n');
   assert.deepEqual(p.list, [A, B, OTHER, '1BoatSLRHtKNngkdXEeobR76b53LETtpyT']);
   assert.equal(p.names[A], 'Savings (cold)', 'spaces collapse, and the first name an address was given stays');
   assert.equal(p.names[B], 'a # b', 'a # inside the name is part of it');
@@ -375,7 +375,7 @@ test('parseWallets: the text after the first # is the wallet\'s name, cleaned an
   assert.equal(p.names['1BoatSLRHtKNngkdXEeobR76b53LETtpyT'].length, 80, 'at most 80 characters');
   assert.ok(!JSON.stringify(p.names).includes('secret'), 'the comment of a line that is not an address is nowhere in the names');
   assert.deepEqual(p.badAt.map((b) => b.line), [4]);
-  assert.equal(Mon.cleanName('a‮b\u0007c'), 'a b c', 'a control or direction-changing character cannot hide part of a name');
+  assert.equal(Mon.cleanName('a\u202eb\u0007c'), 'a b c', 'a control or direction-changing character cannot hide part of a name');
   assert.equal(Mon.cleanName(null), '');
 });
 
