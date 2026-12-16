@@ -678,7 +678,7 @@ test('fileStem and fileName: a name goes in front of the file name with an under
   assert.equal(IO.fileName('client', base), 'client_hopline-20261216-1530.json');
   assert.equal(IO.fileName('  Acme Corp / Case #12 ', base), 'Acme_Corp_Case_12_' + base, 'spaces, slashes and # become one _');
   assert.equal(IO.fileName('../../etc', base), 'etc_' + base, 'no way out of the folder');
-  assert.equal(IO.fileName('‮evil‬', base), 'evil_' + base, 'a direction-changing character cannot hide the end of a name');
+  assert.equal(IO.fileName('\u202eevil\u202c', base), 'evil_' + base, 'a direction-changing character cannot hide the end of a name');
   assert.equal(IO.fileName('Müller & Söhne', base), 'Müller_Söhne_' + base, 'letters of any script stay');
   assert.equal(IO.fileName('客户-案件 7', base), '客户-案件_7_' + base);
   assert.equal(IO.fileName('.hidden', base), 'hidden_' + base, 'never a hidden file');

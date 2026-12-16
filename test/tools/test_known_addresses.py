@@ -77,7 +77,7 @@ def test_applying_writes_the_source_and_the_date_and_nothing_else_and_leaves_a_r
         {"address": A2, "label": "Another Service", "source": "s", "as_of": "30/11/2026"},                                            # not a date
         {"address": A2, "label": "Another Service", "source": "s", "as_of": "2027-01-01"},                                            # in the future
         {"address": A2, "label": "Another Service", "source": "x" * 201, "as_of": ""},                                                 # too long
-        {"address": A2, "label": "Another Service", "source": "a‮b", "as_of": ""},                                               # a direction-changing character
+        {"address": A2, "label": "Another Service", "source": "a\u202eb", "as_of": ""},                                               # a direction-changing character
         {"address": A2, "label": "Another Service", "source": "s", "as_of": "2026-02-30"},                                            # not a day
     ]
     new, applied, problems = rk.apply_worksheet(small(), rows, today=TODAY)
