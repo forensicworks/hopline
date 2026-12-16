@@ -13,3 +13,6 @@ test/e2e/shots/
 # the folder tools/build_site.py writes for publishing, and wrangler's scratch folder
 /site/
 .wrangler/
+
+# the worksheet of sources for the built-in list (tools/review_known_addresses.py --worksheet): yours to fill in, not part of the source
+/known-addresses-worksheet*.csv
