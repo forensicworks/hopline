@@ -46,7 +46,7 @@
 
   // ---- state ----------------------------------------------------------------------------------
   var state = {
-    graph: new M.Graph(), layout: 'trace', colorBy: 'type', arrowDir: false, dirPalette: S.DEFAULT_DIRECTION, sizeBy: 'auto', timeScale: 'compact', filter: F.defaults(),
+    wsName: '', graph: new M.Graph(), layout: 'trace', colorBy: 'type', arrowDir: false, dirPalette: S.DEFAULT_DIRECTION, sizeBy: 'auto', timeScale: 'compact', filter: F.defaults(),
     keep: new Set(), pinned: new Map(), selected: new Set(), selectedEdge: null,
     source: 'clearnet', fallback: true, customBase: '', keys: {}, keyRemember: false, pace: { concurrency: 8, delayMs: 20 }, capTx: 25, capReq: 80, capPages: 2, showLabels: true, persist: !HOSTED,
     customPrices: 'server', focus: null, focusOn: true, hops: 2, nav: new NV(), histOk: false, scopeNodes: null,
@@ -330,6 +330,7 @@
     if (s.trace && loadTraceData(s.trace)) { state.trace.undo = s.traceUndo; traceSanitize(); } else state.trace = emptyTrace();
     if (traceOn() && !state.trace.seed && state.graph.nodes.size) { state.layout = 'flow'; setSeg('layoutSeg', 'data-layout', 'flow'); document.body.classList.remove('trace-on'); updateScaleRow(); }
     state.selected = new Set(); state.selectedEdge = null; state.pinned = new Map();
+    if (typeof s.wsName === 'string' && s.wsName && !state.wsName) setWsName(s.wsName);                // Undo clear brings the name back unless another was typed
     state.redoSig = graphSig();
     state.graph.refreshDerived(); afterGraphChange({ fit: true }); syncSelection(); updateNavUi(); updateTraceUi(); scheduleSave(); updateUndoLoad();
   }
@@ -6510,10 +6511,18 @@
   function syncDirUi() { $('arrowDir').checked = state.arrowDir; $('dirPalette').value = state.dirPalette; $('dirPalette').disabled = !state.arrowDir; }
 
   // ---- export / import ------------------------------------------------------------------------
-  function viewState() { return { sizeBy: state.sizeBy, trace: traceData(), vgroups: viewGroupData(), routeRef: state.routeRef, arrange: state.arrange, hidden: Array.from(state.hidden).filter(function (id) { return state.graph.nodes.has(id); }).slice(0, 5000), layout: state.layout, timeScale: state.timeScale, colorBy: state.colorBy, arrowDir: state.arrowDir, dirPalette: state.dirPalette, focus: state.focus, focusOn: state.focusOn, hops: state.hops, fiat: state.fiat, filter: state.filter, expandRange: state.expandRange, source: state.source === 'custom' ? 'clearnet' : state.source }; }
+  function viewState() { return { sizeBy: state.sizeBy, trace: traceData(), vgroups: viewGroupData(), routeRef: state.routeRef, arrange: state.arrange, hidden: Array.from(state.hidden).filter(function (id) { return state.graph.nodes.has(id); }).slice(0, 5000), layout: state.layout, timeScale: state.timeScale, colorBy: state.colorBy, arrowDir: state.arrowDir, dirPalette: state.dirPalette, focus: state.focus, focusOn: state.focusOn, hops: state.hops, fiat: state.fiat, filter: state.filter, expandRange: state.expandRange, source: state.source === 'custom' ? 'clearnet' : state.source, name: state.wsName || undefined }; }
 
+  /** The workspace name, if one was given, in front of the name Hopline would give a file; it applies to everything this page saves. */
+  function fileNamed(name) { return IO.fileName(state.wsName, name); }
+  /** Set the workspace name (what the person typed, at most 40 characters) and show the file name it makes. */
+  function setWsName(v, typing) {
+    state.wsName = LB.cleanText(v, 40); if (!typing) $('wsName').value = state.wsName;                  // while typing the box keeps what is typed, a space at the end included
+    var stem = IO.fileStem(state.wsName), example = fileNamed('hopline-' + stamp() + '.json');
+    $('wsNameHint').textContent = stem ? 'Files are named like ' + example + (stem !== state.wsName ? ' (what a file name cannot hold was replaced)' : '') + '.' : 'Goes in front of every file name this page saves, like ' + IO.fileName('client', 'hopline-' + stamp() + '.json') + '.';
+  }
   function download(name, text, mime) {
-    var blob = new Blob([text], { type: mime }), a = el('a', { href: URL.createObjectURL(blob), download: name });
+    var blob = new Blob([text], { type: mime }), a = el('a', { href: URL.createObjectURL(blob), download: fileNamed(name) });
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
   }
   function stamp() { var d = new Date(); return d.getUTCFullYear() + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate()) + '-' + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()); }
@@ -6623,6 +6632,7 @@
     if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
       if (n.type === 'tx' && n.ext) XT.list('tx').forEach(function (src) { var e = n.ext[src.id]; if (e) { if (e.relay) peersLeft = true; e.relay = ''; e.raw = ''; } });
     });
+    if (base.view) { delete base.view.name; }                                  // the workspace name is for the names of files: it is not in the report
     if (base.view) delete base.view.hidden;                                    // what you hid is not part of what is reported
     // the report describes what is on screen: a chain or cluster is cut to the vertices that are shown, so nothing hidden leaks in through them
     var found = RP.analysisFor(an, function (id) { return vis.nodes.has(id); }), atx = found.tx, chains = found.chains, clusters = found.clusters;
@@ -6690,7 +6700,7 @@
     else if (kind === 'csv-nodes') download(name + '-nodes.csv', '﻿' + IO.toCsv(g, 'nodes', { only: only, analysis: exportAnalysis(), sources: exportSources() }), 'text/csv;charset=utf-8');
     else if (kind === 'csv-edges') download(name + '-edges.csv', '﻿' + IO.toCsv(g, 'edges', { only: only, fiat: exportFiat(), analysis: exportAnalysis() }), 'text/csv;charset=utf-8');
     else if (kind === 'graphml') download(name + '.graphml', IO.toGraphMl(g, { only: only, fiat: exportFiat(), analysis: exportAnalysis(), sources: exportSources() }), 'application/xml');
-    else if (kind === 'png') { var a = el('a', { href: renderer.toDataUrl(), download: name + '.png' }); document.body.appendChild(a); a.click(); a.remove(); }
+    else if (kind === 'png') { var a = el('a', { href: renderer.toDataUrl(), download: fileNamed(name + '.png') }); document.body.appendChild(a); a.click(); a.remove(); }
     $('exportMenu').open = false;
     log('Exported ' + kind + (only ? ' (visible part)' : ''));
   }
@@ -6822,6 +6832,7 @@
 
   function applyView(v) {
     if (!v || typeof v !== 'object') return;
+    if (typeof v.name === 'string' && !state.wsName) setWsName(v.name);                    // a file or a saved session brings its name unless one was typed already
     var traceOk = loadTraceData(v.trace);
     loadViewGroups(v.vgroups);
     if (ARRANGE[v.arrange]) state.arrange = v.arrange;
@@ -6895,6 +6906,7 @@
     var had = state.graph.nodes.size, snap = had ? snapshotGraph('Clear') : null;
     if (had) pushUndoLoad(snap, 'cleared ' + plural(had, 'vertex', 'vertices'));
     stopPlay(); state.client.abort(); state.client.resume();
+    var hadName = state.wsName; if (snap) snap.wsName = hadName; setWsName('');                // the next case is not the name of this one
     setGraph(new M.Graph()); state.keep = new Set(); state.pinned = new Map(); state.selected = new Set(); state.selectedEdge = null;
     state.filter.timeFrom = null; state.filter.timeTo = null; state.expandRange = null; syncExpandChip();
     state.focus = null; state.nav.reset(); ai.log = []; aiDrawLog();
@@ -6903,7 +6915,7 @@
     renderer.cur = new Map(); renderer.target = new Map(); renderer.anim = null;
     hideStale(); state.updated = null; syncUpdateChip(); cmps.length = 0;
     afterGraphChange({ fit: true }); syncSelection(); updateNavUi(); updateTraceUi(); store.del(SAVE_KEY); log('Workspace cleared');
-    if (had) toast('Cleared the workspace (' + plural(had, 'vertex', 'vertices') + ').', false, snap && !snap.tooBig ? { text: 'Undo clear', fn: undoLoad } : null, 8000);
+    if (had) toast('Cleared the workspace (' + plural(had, 'vertex', 'vertices') + ').' + (hadName ? ' Its name was cleared too.' : ''), false, snap && !snap.tooBig ? { text: 'Undo clear', fn: undoLoad } : null, 8000);
   }
 
   // ---- autosave -------------------------------------------------------------------------------
@@ -6969,6 +6981,7 @@
     document.body.classList.toggle('trace-on', traceOn()); setSeg('layoutSeg', 'data-layout', state.layout); updateScaleRow();
     $('stepCopy').appendChild(copyIconSvg());
     $('reportBy').value = state.reportBy || ''; $('reportBy').addEventListener('change', savePrefs);
+    setWsName(state.wsName); $('wsName').addEventListener('input', function () { setWsName(this.value, true); scheduleSave(); });
     $('packImport').addEventListener('click', function () { $('packFile').click(); });
     $('packFile').addEventListener('change', function () {
       var f = this.files && this.files[0]; this.value = '';

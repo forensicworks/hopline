@@ -64,6 +64,10 @@ window.addEventListener('error', function (e) {
   <details class="menu" id="exportMenu">
     <summary>Export</summary>
     <div class="menu-body">
+      <div class="menu-group">
+        <input type="text" id="wsName" placeholder="Workspace name, e.g. client (optional)" maxlength="40" aria-label="Workspace name" autocomplete="off" title="Put in front of the name of every file this page saves (the workspace, the CSV files, GraphML, the image, the report), with an underscore. It is saved with the workspace file and the session, and it is never in a link or in the report.">
+        <p class="hint" id="wsNameHint"></p>
+      </div>
       <label class="check"><input type="checkbox" id="exportVisible"> Visible part only</label>
       <button type="button" data-export="json">Workspace (.json) — can be imported</button>
       <button type="button" data-export="csv-nodes">Nodes (.csv)</button>

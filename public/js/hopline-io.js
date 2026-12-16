@@ -157,6 +157,21 @@
   }
 
   /**
+   * A workspace name as it goes in front of the name of a file: letters and digits of any script, and . _ - ; anything else (a space, a slash, a colon, an invisible or direction-changing
+   * character) becomes _, runs of _ become one, and the ends are trimmed of . _ -; at most 40 characters. '' when nothing is left, and then a file keeps its plain name.
+   */
+  function fileStem(name) {
+    var s = String(name == null ? '' : name);
+    try { s = s.normalize('NFC'); } catch (e) { /* a browser without normalize keeps the text as typed */ }
+    try { s = s.replace(/[^\p{L}\p{M}\p{N}._-]+/gu, '_'); } catch (e) { s = s.replace(/[^A-Za-z0-9._-]+/g, '_'); }
+    s = s.replace(/_{2,}/g, '_').replace(/^[._-]+|[._-]+$/g, '');
+    s = s.slice(0, 40).replace(/^[._-]+|[._-]+$/g, '');
+    return s;
+  }
+  /** The name of a file: the workspace name, then _, then `base` (the name Hopline would give it). The plain `base` when the name is empty. */
+  function fileName(name, base) { var stem = fileStem(name); return stem ? stem + '_' + base : base; }
+
+  /**
    * What a name rests on, said apart from the name: { text, gap, analyst, lists }.
    * The analyst's own label or tag rests on the basis the analyst wrote (a source, a link, a date), else it is said to have none. A name from a list rests on that list: its source, the date of its data and its licence;
    * an entry of the built-in list that carries no source and no date says so. `gap` is true when anything that names the wallet has no recorded basis. A tag that only repeats what the lists say is not the analyst's.
@@ -388,5 +403,5 @@
   }
 
   return { FORMAT: FORMAT, VERSION: VERSION, isFormat: isFormat, toJson: toJson, fromJson: fromJson, toCsv: toCsv, toGraphMl: toGraphMl,
-           defuse: defuse, xml: xml, NODE_COLS: NODE_COLS, SRC_COLS: SRC_COLS, EDGE_COLS: EDGE_COLS, handoffsCsv: handoffsCsv, HANDOFF_COLS: HANDOFF_COLS, annotateHandoffs: annotateHandoffs, listsUsed: listsUsed, listsText: listsText, nameBasis: nameBasis };
+           defuse: defuse, xml: xml, NODE_COLS: NODE_COLS, SRC_COLS: SRC_COLS, EDGE_COLS: EDGE_COLS, handoffsCsv: handoffsCsv, HANDOFF_COLS: HANDOFF_COLS, annotateHandoffs: annotateHandoffs, listsUsed: listsUsed, listsText: listsText, nameBasis: nameBasis, fileStem: fileStem, fileName: fileName };
 }));
