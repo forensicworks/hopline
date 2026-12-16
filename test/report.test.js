@@ -463,3 +463,60 @@ test('report: the labelled wallets and the hand-offs say what each name rests on
   const html = RP.render(model, RP.evidenceText(model.evidence), 'a'.repeat(64));
   assert.ok(html.includes('<th>What the name rests on</th></tr>') && html.includes('<td>Built-in list: no source or date recorded</td></tr>'), 'the hand-off row carries it');
 });
+
+// ---- what the evidence supports --------------------------------------------------------------------------------------------------------------------------
+
+test('report: what the evidence supports sorts the statements by how each is known, with what it rests on and what would weaken it', () => {
+  const place = (count, sats) => ({ count, sats, wallets: [], walletCount: 0 });
+  const money = { refs: ['THREAT <b>x</b>'], received: 6000000, coins: 4, txs: 2, fees: 2500, resting: place(1, 2900000), unchecked: place(2, 2850000), movedOn: place(0, 0), named: place(0, 0),
+                  mixed: { count: 1, sats: 300, foreign: 200, txids: [] }, gap: { count: 1, sats: 5 }, sum: 5998650, off: 1350, closes: false, truncated: false, beyond: null };
+  const g = sample(); g.nodes.get(ID.addr('me')).label = 'Mine <i>x</i>';
+  const model = modelOf(g, { money, known: (a) => (a === 'shop' ? { label: 'Acme Exchange', pack: '', category: 'EXCH' } : null), nameBasis: () => ({ text: 'Built-in list: no source or date recorded', gap: true }),
+                             disagree: (a) => (a === 'shop' ? 'two lists differ' : null) });
+  const lg = RP.ledger(model);
+  assert.deepEqual(lg.map((l) => l.level), ['chain', 'worked', 'guess', 'claim'], 'in that order, each with at least one row');
+  const by = (level) => lg.find((l) => l.level === level).rows;
+  assert.match(by('chain')[0].what, /^2 transactions with their amounts/);
+  assert.match(by('chain')[0].rests, /mempool\.space, fetched between .* and /);
+  assert.ok(by('chain')[0].weakens.some((w) => /not checked here/.test(w)));
+  const w = by('worked')[0];
+  assert.match(w.what, /^0\.06000000 BTC reached THREAT <b>x<\/b>; where each of 4 coins is now/);
+  assert.ok(w.weakens.some((x) => /2 coins \(0\.02850000 BTC\) were not checked/.test(x)), 'what nobody asked the server about');
+  assert.ok(w.weakens.some((x) => /1 transaction spent these coins together with 0\.00000200 BTC from others/.test(x)));
+  assert.ok(w.weakens.some((x) => /1 coin went to outputs the report does not hold/.test(x)));
+  assert.ok(w.weakens.some((x) => /does not equal what is accounted for \(0\.00001350 BTC apart\)/.test(x)));
+  const kinds = by('guess').map((r) => r.what).join(' | ');
+  assert.match(kinds, /carry a pattern: .*CONSOL/);
+  assert.match(kinds, /named as the likely change/);
+  const names = by('claim')[0];
+  assert.match(names.what, /^2 wallets with a name, a tag or a note/);
+  assert.ok(names.weakens.some((x) => /2 names rest on nothing recorded/.test(x)) && names.weakens.some((x) => /1 wallet is named differently by different lists/.test(x)));
+  const html = RP.render(model, RP.evidenceText(model.evidence), 'a'.repeat(64)), plain = html.replace(/<script type="application\/json"[\s\S]*$/, '');
+  assert.ok(plain.includes('<h2>What the evidence supports</h2>') && plain.indexOf('<h2>What the evidence supports</h2>') < plain.indexOf('<h2>Key findings</h2>') && plain.indexOf('<h2>Summary</h2>') < plain.indexOf('<h2>What the evidence supports</h2>'), 'after the summary, before the findings');
+  ['Read from the chain', 'Worked out from what was read', 'Guessed by a rule', 'Said by someone'].forEach((x) => assert.ok(plain.includes('<h3>' + x + '</h3>'), x));
+  assert.ok(plain.includes('It is not a score'), 'it says it is not a score');
+  assert.ok(!/<b>x<\/b>|<i>x<\/i>/.test(plain), 'nothing from outside is HTML');
+});
+
+test('report: what the evidence supports counts what is missing: transactions not loaded, loaded in part, or not confirmed, and what was left out', () => {
+  const g = sample();
+  g.nodes.get(ID.tx(tid(1))).nIn = 3;                                               // it has three inputs and the report holds one of them
+  g.nodes.get(ID.tx(tid(2))).confirmed = false;
+  g.upsertNode({ id: ID.tx(tid(7)), type: 'tx', txid: tid(7), loaded: false });
+  const lg = RP.ledger(modelOf(g, { leftOut: { total: 20, left: 12, transactions: 8, wallets: 4, other: 0 } }));
+  const weak = lg[0].rows[0].weakens.join(' | ');
+  const stubs = Array.from(g.nodes.values()).filter((n) => n.type === 'tx' && !n.loaded).length;
+  assert.ok(stubs >= 2 && weak.includes(stubs + ' more transactions named by these were not loaded'), 'every transaction that is only named, the one added here and the ones the sample points back to');
+  assert.match(weak, /1 transaction is loaded with only some of its inputs or outputs/);
+  assert.match(weak, /1 transaction is not confirmed yet/);
+  assert.match(weak, /12 vertices of the workspace were not on screen/);
+});
+
+test('report: what the evidence supports is absent from an empty report and has no level without a row', () => {
+  const none = modelOf(new Graph(), {});
+  assert.deepEqual(RP.ledger(none), []);
+  assert.ok(!RP.render(none, RP.evidenceText(none.evidence), 'a'.repeat(64)).includes('What the evidence supports'));
+  const g = new Graph(); g.addTx(tx(1, [[90, 0, 'a', 100000]], [['b', 99000]], 1650000000));
+  const only = RP.ledger(modelOf(g, {}));
+  assert.deepEqual(only.map((l) => l.level), ['chain'], 'a plain transaction is only read from the chain');
+});
