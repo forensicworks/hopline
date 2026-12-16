@@ -175,3 +175,61 @@ test('the monitor runs it for each event: a new wallet, a payment and its confir
     await tg.close(); fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('two wallets in the file: each one\'s events arrive, each named by the comment on its own line, also in a file saved by Notepad (a byte-order mark at the start, CRLF line ends)', async () => {
+  const tg = await makeTelegram(), dir = tmp(), wallets = path.join(dir, 'wallets.txt');
+  const saved = {}; ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_API', 'HOPLINE_WALLETS'].forEach((k) => { saved[k] = process.env[k]; });
+  Object.assign(process.env, settings(tg, { HOPLINE_WALLETS: wallets }));
+  try {
+    fs.writeFileSync(wallets, '﻿' + A + ' # First one\r\n' + B + '   # Second one\r\n');
+    const T1 = '11'.repeat(32), T2 = '22'.repeat(32);
+    const tx = (txid, to, inn) => ({ txid: txid, fee: 300, status: { confirmed: false }, vin: [{ prevout: { scriptpubkey_address: OLD, value: inn + 300 } }], vout: [{ scriptpubkey_address: to, value: inn }] });
+    let phase = 0;
+    const chain = (addr) => {
+      if (phase === 0) return { stats: { chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } }, txs: [] };
+      const t = addr === A ? tx(T1, A, 40000) : tx(T2, B, 55000);
+      return { stats: { chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 1, funded_txo_sum: t.vout[0].value, spent_txo_sum: 0 } }, txs: [t] };
+    };
+    const fetchFake = async (url) => { const addr = decodeURIComponent(url.split('/address/')[1].split('/')[0]); return { ok: true, status: 200, headers: { get: () => null }, json: async () => (/\/txs$/.test(url) ? chain(addr).txs : chain(addr).stats) }; };
+    const go = () => Mon.run({ wallets: Mon.parseWallets(fs.readFileSync(wallets, 'utf8')).list, log: path.join(dir, 'events.jsonl'), state: path.join(dir, 'state.json'), once: true, quiet: true, delay: 0, fetch: fetchFake, out: () => {}, onEvent: '"' + process.execPath + '" "' + TOOL + '"' });
+    for (phase = 0; phase < 2; phase++) await go();
+    const texts = tg.got.map((g) => g.body.text);
+    assert.equal(texts.length, 4, 'a start and a payment for each wallet: ' + JSON.stringify(texts));
+    assert.equal(texts.filter((t) => /Now watching/.test(t) && /<b>First one<\/b>/.test(t)).length, 1);
+    assert.equal(texts.filter((t) => /Now watching/.test(t) && /<b>Second one<\/b>/.test(t)).length, 1);
+    assert.equal(texts.filter((t) => /Received 0\.00040000 BTC/.test(t) && /<b>First one<\/b>/.test(t)).length, 1, 'the first line of the file is watched and named');
+    assert.equal(texts.filter((t) => /Received 0\.00055000 BTC/.test(t) && /<b>Second one<\/b>/.test(t)).length, 1);
+  } finally {
+    Object.keys(saved).forEach((k) => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; });
+    await tg.close(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the name the monitor wrote into the event is shown without HOPLINE_WALLETS; with it, the file\'s name wins; no name, no line', () => {
+  assert.match(Tg.message(ev({ name: 'Savings (cold)' }), undefined), /^🟢|<b>Savings \(cold\)<\/b>\n<a href=/m, 'the name of the event');
+  assert.match(Tg.message(ev({ name: 'Old name' }), { [A]: 'New name' }), /<b>New name<\/b>/);
+  assert.ok(!/Old name/.test(Tg.message(ev({ name: 'Old name' }), { [A]: 'New name' })), 'the file is the latest word');
+  assert.match(Tg.message(ev({ name: 'Only in the event' }), { [B]: 'Another wallet' }), /<b>Only in the event<\/b>/, 'a wallet the file does not name keeps the event\'s name');
+  const bolds = (t) => (t.match(/<b>/g) || []).length;
+  assert.equal(bolds(Tg.message(ev({ name: 'X' }), undefined)), bolds(Tg.message(ev({}), undefined)) + 1, 'a name is one more bold line; without it the address stands alone');
+  assert.match(Tg.message(ev({ name: '<b>x</b> & y' })), /<b>&lt;b&gt;x&lt;\/b&gt; &amp; y<\/b>/, 'a name is text, never markup');
+});
+
+test('through the monitor with no HOPLINE_WALLETS at all: each message carries the name from the wallets file, for both wallets', async () => {
+  const tg = await makeTelegram(), dir = tmp(), wallets = path.join(dir, 'wallets.txt');
+  const saved = {}; ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_API', 'HOPLINE_WALLETS'].forEach((k) => { saved[k] = process.env[k]; });
+  Object.assign(process.env, settings(tg)); delete process.env.HOPLINE_WALLETS;
+  try {
+    fs.writeFileSync(wallets, A + ' # First one\n' + B + ' # Second one\n');
+    const fetchFake = async (url) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => (/\/txs$/.test(url) ? [] : { chain_stats: { tx_count: 0 }, mempool_stats: { tx_count: 0 } }) });
+    const p = Mon.parseWallets(fs.readFileSync(wallets, 'utf8'));
+    await Mon.run({ wallets: p.list, names: p.names, log: path.join(dir, 'events.jsonl'), state: path.join(dir, 'state.json'), once: true, quiet: true, delay: 0, fetch: fetchFake, out: () => {}, onEvent: '"' + process.execPath + '" "' + TOOL + '"' });
+    const texts = tg.got.map((g) => g.body.text);
+    assert.equal(texts.length, 2);
+    assert.equal(texts.filter((t) => /Now watching/.test(t) && /<b>First one<\/b>/.test(t)).length, 1);
+    assert.equal(texts.filter((t) => /Now watching/.test(t) && /<b>Second one<\/b>/.test(t)).length, 1);
+  } finally {
+    Object.keys(saved).forEach((k) => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; });
+    await tg.close(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

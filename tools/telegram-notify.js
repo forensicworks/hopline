@@ -12,7 +12,8 @@
  *   TELEGRAM_CHAT_ID     the chat to write to (a person, or a group: group ids are negative)
  *   HOPLINE_WALLETS      optional: the wallets file the monitor reads. The text after # on a line is that wallet's name in the messages:
  *                          bc1q...   # Savings (cold)
- *                        The file is read again for every message, so a name you add or change is used from the next one.
+ *                        The monitor writes that name into each event (`name`), so it is shown without this setting. When this is set the file is read again for every message,
+ *                        so a name you add or change is used from the next one, and it wins over the name the event carries.
  *   TELEGRAM_API         optional: another Bot API server (default https://api.telegram.org); the tests use it
  *
  * From cron, put the three variables above the job in the crontab (`crontab -e`) and run the monitor with --once every minute:
@@ -54,7 +55,7 @@ function names(file) {
 
 /** One event as the HTML Telegram accepts (b, i and a only). `nameOf` is { address: name }. */
 function message(ev, nameOf) {
-  var name = nameOf && ev.wallet ? nameOf[ev.wallet] : '';
+  var name = (nameOf && ev.wallet && nameOf[ev.wallet]) || ev.name || '';
   var wallet = ev.wallet ? (name ? '<b>' + esc(name) + '</b>\n' : '') + '<a href="' + EXPLORER + '/address/' + encodeURIComponent(ev.wallet) + '">' + esc(short(ev.wallet, 8)) + '</a>' : '';
   var tx = ev.txid ? '<a href="' + EXPLORER + '/tx/' + encodeURIComponent(ev.txid) + '">' + esc(short(ev.txid, 8)) + '</a>' : '';
   var lines = [];
