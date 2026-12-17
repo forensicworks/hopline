@@ -33,7 +33,7 @@
 
   var LEGEND = {
     peel: 'A run of transactions that each pay a smaller amount out of a single coin and pass the rest on. Ordinary wallets paying out of one coin look the same.',
-    consolidation: 'Many inputs gathered into one or two outputs. Usually one owner tidying up their coins.',
+    consolidation: 'Many inputs gathered into one or two outputs. Usually one owner tidying up their coins. A row whose pattern starts SWEEP is a consolidation of many different addresses into one wallet that is named as a service or has a great many transactions: a service sweeping its deposit addresses. The input addresses are then the service\'s own, so the people who paid into them are not linked to each other by it.',
     batch: 'A few inputs paying many outputs. Typical of an exchange or service paying many people at once.',
     coinjoin: 'Several wallets\' inputs and several outputs of exactly the same value to different addresses. The addresses spent together are probably different owners.',
     omni: 'An OP_RETURN that holds an instruction of the Omni Layer (the protocol Tether\'s USDT began on), decoded in the row\'s why: for a simple send, the token and the amount, and the wallet that sends and the wallet that receives. The tokens move on the Omni ledger, not in the bitcoin amounts: the small output to the receiver is only a marker and the rest is change, so the bitcoin amounts of such a transaction are never the value moved. What the sender wrote: the Omni ledger decides whether it is carried out, and nothing here checks that.',
@@ -45,6 +45,7 @@
     'Every pattern, change guess and cluster is a heuristic computed from the transactions that were loaded. None of it proves who controls what.',
     'A peel chain is a shape; ordinary wallets that pay from a single coin produce the same shape.',
     'Common-input clusters join addresses spent together; a CoinJoin, a PayJoin, a shared custodial wallet or a multisig breaks that assumption.',
+    'A cluster with serviceSweep: true was joined (at least partly) by a SWEEP: its addresses are probably a service\'s deposit addresses. Their owner is the service. Two wallets that paid into such a cluster, or whose coins went into the same sweep, are not thereby the same person, and the shared destination is weak evidence of a shared owner.',
     'In a hand-off row, serviceWallet is the service\'s own wallet and trailWallet is the wallet on the trail\'s side of the hand-off (the one that paid a deposit, or received a withdrawal): never call trailWallet a service wallet. startingPoints, when there are several, are the places the investigator began the trail from, often one for each case.',
     'A name or label on a wallet is somebody\'s claim, not a fact. Its source is named where it is known.',
     'When a wallet has known.listsDisagree, the lists that name it do not agree (on what kind of service it is, or on its name): say so, name the lists, and do not pick one of them as the truth.',
@@ -162,7 +163,9 @@
     }), CAPS.chains, 'peel chains', limits);
 
     var clusters = cut(an.clusters.list.map(function (c) {
-      return { label: c.label, size: c.size, addresses: c.addrs.slice(0, CAPS.clusterAddrs).map(plainAddr), addressesShown: Math.min(c.addrs.length, CAPS.clusterAddrs), txids: c.txs.slice(0, CAPS.clusterTxs) };
+      var row = { label: c.label, size: c.size, addresses: c.addrs.slice(0, CAPS.clusterAddrs).map(plainAddr), addressesShown: Math.min(c.addrs.length, CAPS.clusterAddrs), txids: c.txs.slice(0, CAPS.clusterTxs) };
+      if (c.service) row.serviceSweep = true;
+      return row;
     }), CAPS.clusters, 'clusters', limits);
 
     var change = [];
@@ -210,7 +213,7 @@
     if (chain) return { type: 'peel chain', id: chain.label, steps: chain.ids.length, txids: chain.ids.map(plainTx), startedWithSats: chain.start, endedWithSats: chain.end, totalPeeledSats: chain.totalPeeled, continues: chain.continues,
                         payments: chain.peeled.map(function (p, k) { return { txid: p.txid, vout: p.vout, address: plainAddr(p.id), sats: p.amount, passedOnSats: chain.passed ? chain.passed[k] : null }; }) };
     var cluster = an.clusters.list.filter(function (c) { return c.label === ref; })[0];
-    if (cluster) return { type: 'cluster', id: cluster.label, size: cluster.size, addresses: cluster.addrs.slice(0, CAPS.clusterAddrs).map(plainAddr), txids: cluster.txs.slice(0, CAPS.clusterTxs) };
+    if (cluster) return Object.assign({ type: 'cluster', id: cluster.label, size: cluster.size, addresses: cluster.addrs.slice(0, CAPS.clusterAddrs).map(plainAddr), txids: cluster.txs.slice(0, CAPS.clusterTxs) }, cluster.service ? { serviceSweep: true } : {});
     var txid = /^tx:/.test(ref) ? ref.slice(3) : ref;
     if (/^[0-9a-fA-F]{64}$/.test(txid)) {
       var id = 'tx:' + txid.toLowerCase(), n = graph.nodes.get(id);
@@ -602,7 +605,7 @@
     var rows = sum.detections.filter(function (r) { return r.kind !== 'peel'; });
     if (rows.length > maxRows) { limits.push('Only the first ' + maxRows + ' of ' + rows.length + ' pattern rows are in this prompt (oldest first).'); rows = rows.slice(0, maxRows); }
     var chains = sum.chains.slice(0, 30); if (sum.chains.length > 30) limits.push('Only the first 30 of ' + sum.chains.length + ' peel chains are in this prompt.');
-    var clusters = sum.clusters.slice(0, 20).map(function (c) { return { label: c.label, size: c.size, addresses: c.addresses.slice(0, 8), txids: c.txids.slice(0, 8) }; });
+    var clusters = sum.clusters.slice(0, 20).map(function (c) { var o = { label: c.label, size: c.size, addresses: c.addresses.slice(0, 8), txids: c.txids.slice(0, 8) }; if (c.serviceSweep) o.serviceSweep = true; return o; });
     if (sum.clusters.length > 20) limits.push('Only the first 20 of ' + sum.clusters.length + ' clusters are in this prompt.');
     var change = sum.change.slice(0, 30); if (sum.change.length > 30) limits.push('Only the first 30 of ' + sum.change.length + ' change guesses are in this prompt.');
     var wallets = sum.wallets.slice(0, 40); if (sum.wallets.length > 40) limits.push('Only the first 40 of ' + sum.wallets.length + ' noted wallets are in this prompt.');

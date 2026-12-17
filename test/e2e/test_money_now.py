@@ -208,3 +208,20 @@ def test_with_no_mixed_spend_there_is_no_range_part(tpage, mock, tmp_path):
     scene(tpage, mock)
     assert "Past the mixed spends".lower() not in findings(tpage).lower()
     assert "Past the mixed spends" not in report_html(tpage, tmp_path, False)
+
+
+def test_a_range_is_not_carried_through_a_service_sweeping_its_deposit_addresses(tpage, mock, tmp_path):
+    """The coin joins eleven others' coins in one output of a wallet that turns out to be busy: a range there would say nothing, as in a CoinJoin, and it says which sort of transaction it was."""
+    ins = [IN(2, 0, "a", 30000)] + [IN(100 + i, 0, "z%d" % i, 20000) for i in range(11)]
+    scene(tpage, mock, tx3_ins=ins, outs3=[OUT("c", 248500)], unread=False)
+    flat = findings(tpage).replace("\n", " ")
+    assert "Could be resting" in flat and "Not carried through" not in flat, "the wallet it pays is not known to be busy yet: an ordinary mixed spend, the range goes on"
+    tpage.evaluate("""(a) => window.__hopline.state.graph.addAddressStats(a, { chain_stats: { tx_count: 14150, funded_txo_sum: 5, spent_txo_sum: 5 }, mempool_stats: { tx_count: 0 } }, { at: 1, source: 'test' })""", addr("c"))
+    tpage.evaluate("() => window.__hopline.refresh()"); show_findings(tpage); settle(tpage)
+    flat = findings(tpage).replace("\n", " ")
+    assert "Not carried through 1 sweep of deposit addresses" in flat, flat
+    assert "a service sweeping its deposit addresses collects them" in flat and "so a range there would say nothing" in flat
+    assert "Could be resting" not in flat
+    assert "Mixed with other money: 1 transaction spent 0.00030000 BTC of these coins together with 0.00220000 BTC from others." in flat, "the exact ledger is as it was"
+    html = report_html(tpage, tmp_path, False)
+    assert "Not carried through 1 sweep of deposit addresses" in html and "a service sweeping its deposit addresses collects them" in html

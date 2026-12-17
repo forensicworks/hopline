@@ -443,6 +443,11 @@ test('report: past the mixed spends is a range for each coin, says what the rang
   assert.ok(html.includes('The part headed <i>Past the mixed spends</i> carries on as a range for each coin'), 'the method says what the range is');
   assert.ok(!/<i>Deep<\/i>/.test(html.replace(/<script type="application\/json"[\s\S]*$/, '')), 'a name from outside is text, not HTML');
   assert.ok(render(beyond({ stopped: { count: 1, txids: ['cd'.repeat(32)] } })).includes('Not carried through 1 CoinJoin-like transaction'));
+  assert.ok(render(beyond({ stopped: { count: 1, txids: ['cd'.repeat(32)], sweeps: 0 } })).includes('Not carried through 1 CoinJoin-like transaction'), 'no sweep among them: as before');
+  const sw = render(beyond({ stopped: { count: 2, txids: ['cd'.repeat(32), 'ef'.repeat(32)], sweeps: 2 } }));
+  assert.ok(sw.includes('Not carried through 2 sweeps of deposit addresses') && sw.includes('a service sweeping its deposit addresses collects them, a CoinJoin mixes them on purpose) there.'), 'sweeps are said to be sweeps, not CoinJoins');
+  assert.ok(!/Not carried through 2 CoinJoin-like/.test(sw), 'and are not called CoinJoin-like');
+  assert.ok(render(beyond({ stopped: { count: 3, txids: ['cd'.repeat(32)], sweeps: 1 } })).includes('Not carried through 3 transactions (1 of them a sweep of deposit addresses, the rest CoinJoin-like)'), 'a mixture says how many of each');
   assert.ok(render(beyond({ truncated: true })).includes('The trail was cut short, so this is not all of it.'));
   assert.ok(!render(null).includes('Past the mixed spends'), 'without a bracket there is no such part');
   assert.ok(!render(beyond({ txs: 0 })).includes('<h3>Past the mixed spends</h3>'), 'a bracket that went through nothing is not shown');

@@ -18,6 +18,16 @@
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+  /**
+   * What the money ledger says about the transactions it did not carry a range through: `count` of them, `sweeps` of which are a service sweeping its deposit addresses
+   * (the others are CoinJoin-like). Returns { noun, why }; with no sweep it is the wording that was always used.
+   */
+  function stoppedWords(count, sweeps) {
+    sweeps = sweeps > 0 ? Math.min(sweeps, count) : 0;
+    if (!sweeps) return { noun: plural(count, 'CoinJoin-like transaction'), why: 'the coins of several owners are mixed on purpose' };            // the caller adds what follows: "... there" or ", so a range there would say nothing"
+    var noun = sweeps === count ? plural(count, 'sweep of deposit addresses', 'sweeps of deposit addresses') : plural(count, 'transaction') + ' (' + sweeps + ' of them ' + (sweeps === 1 ? 'a sweep' : 'sweeps') + ' of deposit addresses, the rest CoinJoin-like)';
+    return { noun: noun, why: 'the coins of many owners go into one output there (a service sweeping its deposit addresses collects them, a CoinJoin mixes them on purpose)' };
+  }
   function host(url) { return String(url || '').replace(/^https?:\/\//i, '').replace(/\/api\/?$/, ''); }
   function t(unix) { return unix == null ? 'unknown' : Style.fmtTimeFull(unix); }
   function fmtInt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
@@ -30,14 +40,16 @@
     var tx = {};
     an.tx.forEach(function (r, id) {
       if (!has(id) || !(r.flags.length || r.change || r.chain)) return;
-      tx[id] = { flags: r.flags.map(function (f) { return { kind: f.kind, short: f.short, title: f.title }; }),
+      tx[id] = { flags: r.flags.map(function (f) { var o = { kind: f.kind, short: f.short, title: f.title }; if (f.sweep) o.sweep = true; return o; }),
                  change: r.change && has(r.change.id) ? { vout: r.change.vout, edgeId: r.change.edgeId, address: r.change.address, confidence: r.change.confidence, reasons: r.change.reasons } : null, chain: r.chain };
     });
     var chains = an.chains.filter(function (c) { return c.ids.some(has); }).map(function (c) {
       return { label: c.label, ids: c.ids.filter(has), start: c.start, end: c.end, totalPeeled: c.totalPeeled, continues: c.continues };
     });
     var clusters = an.clusters.list.filter(function (c) { return c.addrs.some(has); }).map(function (c) {
-      return { label: c.label, size: c.size, addrs: c.addrs.filter(has), txs: c.txs.filter(function (txid) { return has('tx:' + txid); }) };
+      var keep = function (txid) { return has('tx:' + txid); }, o = { label: c.label, size: c.size, addrs: c.addrs.filter(has), txs: c.txs.filter(keep) };
+      if (c.service) { o.service = true; o.sweeps = c.sweeps.filter(keep); }
+      return o;
     });
     return { tx: tx, chains: chains, clusters: clusters };
   }
@@ -290,7 +302,8 @@
     if (an.clusters.length) {
       var sk = an.skipped || {};
       out.guess.push({ what: plural(an.clusters.length, 'address cluster') + '.', rests: 'The common-input rule: addresses spent together as inputs of one transaction usually share an owner.',
-                       weakens: ['A CoinJoin, a PayJoin or a shared wallet breaks it' + (sk.coinjoin || sk.excluded ? ' (' + (sk.coinjoin || 0) + ' CoinJoin-like and ' + (sk.excluded || 0) + ' excluded by hand were left out)' : '') + '.'] });
+                       weakens: ['A CoinJoin, a PayJoin or a shared wallet breaks it' + (sk.coinjoin || sk.excluded ? ' (' + (sk.coinjoin || 0) + ' CoinJoin-like and ' + (sk.excluded || 0) + ' excluded by hand were left out)' : '') + '.',
+                                 an.clusters.some(function (c) { return c.service; }) ? plural(an.clusters.filter(function (c) { return c.service; }).length, 'cluster') + ' joined by what looks like a service sweeping its deposit addresses: its owner is probably the service, and the people who paid into those addresses are not linked by it.' : ''].filter(Boolean) });
     }
     var zn = model.zone;
     if (zn && zn.n > 0) out.guess.push({ what: 'The time of day of ' + plural(zn.n, 'event') + ' in which the money moved, read as the local time of whoever sent them.', rests: 'The block time or, where a service was asked, the time it first saw the transaction.',
@@ -383,9 +396,10 @@
     }
     if (an.clusters.length) {
       h.push('<h3>Address clusters (' + an.clusters.length + ')</h3><p class="hint">Addresses that were spent together as inputs of one transaction, which usually means one owner. CoinJoin-like transactions and any you excluded are not used'
-        + (an.skipped && (an.skipped.coinjoin || an.skipped.excluded) ? ' (' + (an.skipped.coinjoin || 0) + ' CoinJoin-like, ' + (an.skipped.excluded || 0) + ' excluded by hand)' : '') + '.</p><table><tr><th>Cluster</th><th>Addresses</th><th>Linked by</th></tr>');
+        + (an.skipped && (an.skipped.coinjoin || an.skipped.excluded) ? ' (' + (an.skipped.coinjoin || 0) + ' CoinJoin-like, ' + (an.skipped.excluded || 0) + ' excluded by hand)' : '') + '.'
+        + (an.clusters.some(function (c) { return c.service; }) ? ' A cluster marked <i>service sweep</i> is joined by a transaction that looks like a service sweeping its deposit addresses: its addresses are probably the service\'s own, so the people who paid into them are not linked to each other by it.' : '') + '</p><table><tr><th>Cluster</th><th>Addresses</th><th>Linked by</th></tr>');
       an.clusters.slice(0, 100).forEach(function (c) {
-        h.push('<tr><td>' + esc(c.label) + (c.size > c.addrs.length ? '<div class="hint">' + c.addrs.length + ' of ' + c.size + ' shown</div>' : '') + '</td><td>' + c.addrs.slice(0, 12).map(function (id) { return '<code>' + esc(id.replace(/^addr:/, '')) + '</code>'; }).join('<br>') + (c.addrs.length > 12 ? '<br>… and ' + (c.addrs.length - 12) + ' more' : '') + '</td><td>' + plural(c.txs.length, 'transaction') + ' shown</td></tr>');
+        h.push('<tr><td>' + esc(c.label) + (c.service ? '<div class="hint">service sweep: ' + c.sweeps.length + ' of ' + c.txs.length + ' links</div>' : '') + (c.size > c.addrs.length ? '<div class="hint">' + c.addrs.length + ' of ' + c.size + ' shown</div>' : '') + '</td><td>' + c.addrs.slice(0, 12).map(function (id) { return '<code>' + esc(id.replace(/^addr:/, '')) + '</code>'; }).join('<br>') + (c.addrs.length > 12 ? '<br>… and ' + (c.addrs.length - 12) + ' more' : '') + '</td><td>' + plural(c.txs.length, 'transaction') + ' shown</td></tr>');
       });
       h.push('</table>');
     }
@@ -493,7 +507,7 @@
           + bplace('Resting (unspent)', by.resting) + bplace('Not checked', by.unchecked, 'not known whether spent') + bplace('Moved on, not followed', by.movedOn, 'spent by a transaction that is not in this report') + bplace('Named wallets', by.named, 'a name that ends a trail')
           + (by.gap && by.gap.count ? '<tr><td>Not in this report <span class="hint">outputs of partly loaded transactions</span></td><td class="num">' + by.gap.count + '</td><td class="num">' + range(by.gap.lo, by.gap.hi) + '</td><td></td></tr>' : '')
           + '<tr><td>Fees on the way</td><td class="num">' + by.txs + '</td><td class="num">' + range(by.fees.lo, by.fees.hi) + '</td><td></td></tr></table>'
-          + (by.stopped && by.stopped.count ? '<p class="hint">Not carried through ' + plural(by.stopped.count, 'CoinJoin-like transaction') + ' (' + by.stopped.txids.map(function (x) { return '<code>' + esc(x) + '</code>'; }).join(', ') + '): the coins of several owners are mixed there on purpose.</p>' : '')
+          + (by.stopped && by.stopped.count ? '<p class="hint">Not carried through ' + stoppedWords(by.stopped.count, by.stopped.sweeps).noun + ' (' + by.stopped.txids.map(function (x) { return '<code>' + esc(x) + '</code>'; }).join(', ') + '): ' + stoppedWords(by.stopped.count, by.stopped.sweeps).why + ' there.</p>' : '')
           + (by.truncated ? '<p class="hint">The trail was cut short, so this is not all of it.</p>' : ''));
       }
     }
@@ -594,9 +608,9 @@
     h.push('<h2>Method and limits</h2><ul>'
       + '<li><b>Data:</b> transactions, amounts, times and spending status were read from the source named in the summary at the retrieval times shown. "Unspent" means unspent when its status was last checked, not now. A wallet\'s <i>Received</i> and <i>Sent</i> count only the transactions in this report; its <i>Balance</i> is what the server reported for the whole address at the time shown, and is not read for every wallet.</li>'
       + '<li><b>Times:</b> a transaction\'s time is the time of the block that holds it, which the miner sets: the transaction may have been sent minutes or hours earlier.' + (te ? ' A first-seen time is what an outside service recorded; it is that service\'s claim and is not part of the chain.' : '') + (wi.length ? ' A time window is Hopline\'s reading of the blocks before the transaction\'s block, with a margin of a few minutes; it is an inference and says when a transaction can have been sent, not when it was.' : '') + '</li>'
-      + '<li><b>Patterns</b> are rules over the loaded transactions: consolidation (5 or more inputs into 1 or 2 outputs), batch payment (up to 3 inputs, 6 or more outputs), CoinJoin-like (3 or more input wallets and several outputs of exactly the same value to different addresses), peel chain (4 or more linked one-input, two-output transactions whose small output is at most half the large one and not dust-sized), round amount (an output of at least 0.01 BTC that is a multiple of 0.0001 BTC, in a transaction that is none of the others, does not spend from a service wallet and does not pay the same amount to three or more recipients: a number somebody chose, not a statement of who), Omni Layer instruction (an OP_RETURN that holds an instruction of the Omni Layer, such as a send of Tether\'s USDT: the tokens move on the Omni ledger, not in the bitcoin amounts, and Hopline cannot check that the ledger carried it out), swap or bridge memo (an OP_RETURN in THORChain\'s format that asks for the payment to be swapped into an asset on another chain, with the address it is to be paid out to; the OUT: or REFUND: memo THORChain writes on a payment it makes, with the hash it names; the request ID of a cross-chain service such as Relay; or a Rootstock peg-in with its destination address: what the sender wrote, not proof that anything was carried out).</li>'
+      + '<li><b>Patterns</b> are rules over the loaded transactions: consolidation (5 or more inputs into 1 or 2 outputs; one of 10 or more inputs from different addresses into a single output, to a wallet that a list or tag names as a service or that has 500 or more transactions, is marked SWEEP: it looks like a service collecting its deposit addresses, and an owner tidying up their own coins into a busy wallet looks the same), batch payment (up to 3 inputs, 6 or more outputs), CoinJoin-like (3 or more input wallets and several outputs of exactly the same value to different addresses), peel chain (4 or more linked one-input, two-output transactions whose small output is at most half the large one and not dust-sized), round amount (an output of at least 0.01 BTC that is a multiple of 0.0001 BTC, in a transaction that is none of the others, does not spend from a service wallet and does not pay the same amount to three or more recipients: a number somebody chose, not a statement of who), Omni Layer instruction (an OP_RETURN that holds an instruction of the Omni Layer, such as a send of Tether\'s USDT: the tokens move on the Omni ledger, not in the bitcoin amounts, and Hopline cannot check that the ledger carried it out), swap or bridge memo (an OP_RETURN in THORChain\'s format that asks for the payment to be swapped into an asset on another chain, with the address it is to be paid out to; the OUT: or REFUND: memo THORChain writes on a payment it makes, with the hash it names; the request ID of a cross-chain service such as Relay; or a Rootstock peg-in with its destination address: what the sender wrote, not proof that anything was carried out).</li>'
       + '<li><b>Likely change</b> weighs: the output address is also an input; the only output of the same address type as the inputs; a round payment amount; the other output paying a known or tagged wallet; an output smaller than every input; the spender having the same wallet habits. Each reason is listed beside the finding. Close calls are not named, and neither are two outputs within 1% of each other unless one address is also an input (an even split looks like two payments). Only a strong guess is called likely; the rest are called possible, and a lead to follow from both outputs.</li>'
-      + '<li><b>Clusters</b> use the common-input rule (inputs spent together share an owner). A CoinJoin, a PayJoin or a shared wallet can break it.</li>'
+      + '<li><b>Clusters</b> use the common-input rule (inputs spent together share an owner). A CoinJoin, a PayJoin or a shared wallet can break it. A cluster joined by a SWEEP is a service\'s deposit addresses: its owner is probably the service, not the people who paid in.</li>'
       + (model.money && model.money.beyond ? '<li><b>Where the money is now</b> follows coins, never addresses. When a transaction spent these coins together with others, the exact ledger stops there and says how much of each went in. The part headed <i>Past the mixed spends</i> carries on as a range for each coin: the least is what is left when every satoshi from others sits in that coin, the most is all of the money that went in. It uses no rule for how mixed coins are split, so a wide range is the honest answer where much came in from others, and it is not carried through a CoinJoin-like transaction.</li>' : '')
       + (model.trace ? '<li><b>Routes, hand-offs and open ends</b> follow each coin to the transaction that spent it (never a match of addresses), within what was loaded and on screen. A route is not carried across a service wallet unless there is no other way, and then it says so; a step that merges many inputs is named, because coins of other origins join there. A route shows that the money could have travelled that way, not who controls the wallets between. "No route" and a missing hand-off only mean none was found in the loaded transactions.</li>' : '')
       + '<li>Only loaded transactions can be analysed; loading more can add, change or remove a finding. Names from label packs' + (lk ? ' and from outside look-ups' : '') + ' are third-party claims, shown with the pack or the service they came from.</li>'
@@ -609,5 +623,5 @@
     return h.join('\n');
   }
 
-  return { build: build, render: render, ledger: ledger, analysisFor: analysisFor, esc: esc, evidenceText: evidenceText, sha256Hex: sha256Hex, ZERO: ZERO };
+  return { build: build, render: render, ledger: ledger, analysisFor: analysisFor, stoppedWords: stoppedWords, esc: esc, evidenceText: evidenceText, sha256Hex: sha256Hex, ZERO: ZERO };
 }));

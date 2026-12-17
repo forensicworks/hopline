@@ -3971,12 +3971,12 @@
 
   /** What the analysis found in everything loaded. Recomputed only when something it depends on has changed. */
   function analysis() {
-    var g = state.graph, loaded = 0, outs = 0, marked = 0, excluded = 0;
+    var g = state.graph, loaded = 0, outs = 0, marked = 0, excluded = 0, counted = 0;
     g.nodes.forEach(function (n) {
       if (n.type === 'tx') { if (n.loaded) loaded++; if (n.outspendsLoaded) outs++; if (n.noCluster) excluded++; }
-      else if (n.label || n.tag) marked++;
+      else { if (n.label || n.tag) marked++; if (n.txCount != null) counted++; }                      // a wallet's transaction count tells a sweep of deposit addresses from a consolidation
     });
-    var rd = state.analysis.round, sig = g.nodes.size + '/' + g.edges.size + '/' + loaded + '/' + outs + '/' + marked + '/' + excluded + '/' + state.knownVersion + '/' + rd.minZeros + '/' + rd.minSats;
+    var rd = state.analysis.round, sig = g.nodes.size + '/' + g.edges.size + '/' + loaded + '/' + outs + '/' + marked + '/' + excluded + '/' + counted + '/' + state.knownVersion + '/' + rd.minZeros + '/' + rd.minSats;
     if (!state.an || state.anSig !== sig || state.anGraph !== g) {
       state.an = AN.analyse(g, { known: function (a) { return !!markOf(a); }, service: function (a) { return routeHub(ID.addr(a)); }, round: { minZeros: rd.minZeros, minSats: rd.minSats } }); state.anSig = sig; state.anGraph = g;
     }
@@ -5293,8 +5293,15 @@
     var k = t.combo['v' + fpr.version + '|' + fpr.lock + '|seq:' + fpr.seqs] || 0;
     return ' \u00B7 the same combination on ' + k + ' of ' + t.n + ' loaded transactions on this canvas (' + Math.round(100 * k / t.n) + '%)';
   }
-  /** For the money ledger: whether a transaction looks like a CoinJoin (several owners' coins mixed on purpose), so that no bracket is carried through it. */
-  function coinjoinTx(an) { return function (txid) { var r = an && an.tx ? an.tx.get(ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin'; })); }; }
+  /** For the money ledger: whether a transaction looks like a CoinJoin (several owners' coins mixed on purpose) or a service sweeping its deposit addresses (everyone's coins into one), so that no bracket is carried through it. */
+  /** `an` is one analysis, or a list of them: the report asks the one of its own on-screen graph (where a big transaction can be only partly drawn, and then says nothing) and the full one. */
+  function coinjoinTx(an) {
+    var list = Array.isArray(an) ? an : [an];
+    return function (txid) { return list.some(function (x) { var r = x && x.tx ? x.tx.get(ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin' || f.sweep === true; })); }); };
+  }
+  function flaggedSweep(an, txid) { return (Array.isArray(an) ? an : [an]).some(function (x) { var r = x && x.tx ? x.tx.get(ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.sweep === true; })); }); }
+  function isSweepTx(txid) { return flaggedSweep(analysis(), txid); }
+  function stoppedWords(count, sweeps) { return RP.stoppedWords(count, sweeps); }
   /** Where the money that reached the reference (the starting points of the trace, a THREAT wallet, the one chosen) is now (HoplineMoney.where), or null without a reference or without any money. Kept until the graph, the reference or the stop rule changes. */
   function moneyNow() {
     var an = analysis(), starts = routeStarts(), key = starts.join(',') + '|' + state.auto.stopLabel + '|' + (state.moneyRev || 0);
@@ -5373,7 +5380,10 @@
       bgroup('Could have moved on', bw.movedOn, '#ffa94d', 'Spent by a transaction that is not loaded: the trail is open here. Select these wallets');
       bgroup('Could be in named wallets', bw.named, '#4da3ff', 'Paid to a wallet with a name that ends a trail. Select these wallets');
       if (bw.gap.count) box.appendChild(el('p', { 'class': 'hint', text: 'Not in this graph: ' + range(bw.gap.lo, bw.gap.hi) + ' paid out by transactions that are only partly loaded.' }));
-      if (bw.stopped.count) box.appendChild(el('p', { 'class': 'hint', text: 'Not carried through ' + plural(bw.stopped.count, 'CoinJoin-like transaction') + ' (' + bw.stopped.rows.slice(0, 3).map(function (m) { return S.shortId(m.txid, 6); }).join(', ') + (bw.stopped.count > 3 ? ' …' : '') + '): the coins of several owners are mixed on purpose, so a range there would say nothing.' }));
+      if (bw.stopped.count) {
+        var sw = stoppedWords(bw.stopped.count, bw.stopped.rows.filter(function (m) { return isSweepTx(m.txid); }).length);
+        box.appendChild(el('p', { 'class': 'hint', text: 'Not carried through ' + sw.noun + ' (' + bw.stopped.rows.slice(0, 3).map(function (m) { return S.shortId(m.txid, 6); }).join(', ') + (bw.stopped.count > 3 ? ' …' : '') + '): ' + sw.why + ', so a range there would say nothing.' }));
+      }
       box.appendChild(el('p', { 'class': 'hint', text: 'Past the mixed spends the fees are ' + range(bw.fees.lo, bw.fees.hi).replace(/ BTC$/, '') + ' BTC (' + plural(bw.txs, 'transaction') + ' followed).' + (bw.truncated ? ' Stopped early: the trail was cut short.' : '') }));
     }
     var acts = [];
@@ -5772,7 +5782,7 @@
       box.appendChild(head('Address clusters', 'clusters'));
       cl.slice(0, 6).forEach(function (c) {
         var sw = el('span', { 'class': 'sw' }); sw.style.color = clusterColorOf(c);
-        box.appendChild(row(el('span', { 'class': 'rowtext' }, [sw, ' ' + c.label + ' · ' + c.size + ' addresses']), c.txs.length + ' tx', 'Select the addresses of this cluster (they were spent together in ' + c.txs.length + ' transaction' + (c.txs.length === 1 ? '' : 's') + ')', function () { selectIds(c.addrs, 'addresses of ' + c.label); }, c.addrs.map(plainId).join(NL), plural(c.addrs.length, 'address', 'addresses'), c.addrs, clusterColorOf(c)));
+        box.appendChild(row(el('span', { 'class': 'rowtext' }, [sw, ' ' + c.label + ' · ' + c.size + ' addresses' + (c.service ? ' · service sweep' : '')]), c.txs.length + ' tx', 'Select the addresses of this cluster (they were spent together in ' + c.txs.length + ' transaction' + (c.txs.length === 1 ? '' : 's') + ')', function () { selectIds(c.addrs, 'addresses of ' + c.label); }, c.addrs.map(plainId).join(NL), plural(c.addrs.length, 'address', 'addresses'), c.addrs, clusterColorOf(c)));
       });
       more(cl, 6);
     }
@@ -5840,7 +5850,7 @@
         var mix = AN.coinjoinLike(v), btn = null, text;
         if (n.noCluster) { text = 'Its ' + owners + ' input addresses are NOT linked: you excluded this transaction.'; btn = el('button', { type: 'button', text: 'Link them again', onclick: function () { setNoCluster(n.id, false); } }); }
         else if (mix) text = 'Its input addresses are not linked: it looks like a CoinJoin, so they are probably different owners.';
-        else { text = 'Its ' + owners + ' input addresses are treated as one owner (they were spent together).'; btn = el('button', { type: 'button', text: 'Not the same owner: exclude', title: 'Leave this transaction out of address clusters (a CoinJoin, a PayJoin, a shared wallet)', onclick: function () { setNoCluster(n.id, true); } }); }
+        else { text = 'Its ' + owners + ' input addresses are treated as one owner (they were spent together).' + (r && r.flags.some(function (f) { return f.sweep; }) ? ' This looks like a service sweeping its deposit addresses, so that owner is probably the service, and the people who paid into those addresses are not linked to each other by it.' : ''); btn = el('button', { type: 'button', text: 'Not the same owner: exclude', title: 'Leave this transaction out of address clusters (a CoinJoin, a PayJoin, a shared wallet)', onclick: function () { setNoCluster(n.id, true); } }); }
         parts.push(el('div', { 'class': 'insp-section' }, [el('span', { 'class': 'lbl', text: 'Address link' }), el('p', { 'class': 'hint', text: text }), btn ? el('div', { 'class': 'insp-actions' }, [btn]) : null]));
       }
     }
@@ -5852,6 +5862,7 @@
     var cl = analysis().clusters.byAddr.get(n.id); if (!cl) return null;
     var s = el('div', { 'class': 'insp-section' }, [el('span', { 'class': 'lbl', text: 'Cluster ' + cl.label })]), g = state.graph;
     s.appendChild(el('p', { 'class': 'hint', text: cl.size + ' addresses were spent together in ' + cl.txs.length + ' transaction' + (cl.txs.length === 1 ? '' : 's') + ', which usually means one owner. It is a guess: a CoinJoin or a service sharing a wallet can break it.' }));
+    if (cl.service) s.appendChild(el('p', { 'class': 'hint', text: (cl.sweeps.length === cl.txs.length ? (cl.txs.length === 1 ? 'The transaction that linked them looks' : 'All ' + cl.txs.length + ' transactions that linked them look') : cl.sweeps.length + ' of the ' + cl.txs.length + ' transactions that linked them look') + ' like a service sweeping its deposit addresses. Then the owner is probably the service, not the people who paid into the addresses: two payers whose coins were swept together are not linked by it, and tagging the whole cluster would tag the service and every one of them.' }));
     s.appendChild(el('div', { 'class': 'insp-actions' }, [
       el('button', { type: 'button', text: 'Select the cluster', onclick: function () { selectIds(cl.addrs, 'addresses of ' + cl.label); } }),
       el('button', { type: 'button', text: 'Copy ' + plural(cl.addrs.length, 'address', 'addresses'), title: 'One per line', onclick: function () { copy(cl.addrs.map(plainId).join(NL), plural(cl.addrs.length, 'address', 'addresses')); } }),
@@ -6577,13 +6588,13 @@
   }
 
   /** Where the money is now as plain data for the report: the numbers, and the wallets of each place (at most 30 each) with their names. */
-  function reportMoney(w, refs) {
+  function reportMoney(w, refs, an) {
     function wallets(bucket) { return HoplineMoney.byWallet(bucket.rows).slice(0, 30).map(function (x) { var n = state.graph.nodes.get(x.id); return { address: x.address, name: (n && n.label) || (KNOWN[x.address] && KNOWN[x.address].label) || x.label || '', amount: x.amount, count: x.count, readAt: x.readAt }; }); }
     function place(bucket) { return { count: bucket.count, sats: bucket.sats, wallets: wallets(bucket), walletCount: HoplineMoney.byWallet(bucket.rows).length }; }
     function bwallets(bucket, trail) { return HoplineMoney.byWallet(bucket.rows, trail, bw && bw.hiTotal).slice(0, 30).map(function (x) { var n = state.graph.nodes.get(x.id); return { address: x.address, name: (n && n.label) || (KNOWN[x.address] && KNOWN[x.address].label) || x.label || '', amount: x.amount, lo: x.lo, hi: x.hi, count: x.count, readAt: x.readAt }; }); }
     function bplace(bucket, trail) { return { count: bucket.count, lo: bucket.lo, hi: bucket.hi, wallets: bwallets(bucket, trail), walletCount: HoplineMoney.byWallet(bucket.rows).length }; }
     var bw = w.beyond, beyond = bw && (bw.txs || bw.stopped.count) ? { trail: bw.trail, txs: bw.txs, truncated: bw.truncated, fees: bw.fees, resting: bplace(bw.resting, bw.trail), unchecked: bplace(bw.unchecked, bw.trail), movedOn: bplace(bw.movedOn, bw.trail), named: bplace(bw.named, bw.trail),
-                                                                      gap: { count: bw.gap.count, lo: bw.gap.lo, hi: bw.gap.hi }, stopped: { count: bw.stopped.count, txids: bw.stopped.rows.slice(0, 20).map(function (m) { return m.txid; }) } } : null;
+                                                                      gap: { count: bw.gap.count, lo: bw.gap.lo, hi: bw.gap.hi }, stopped: { count: bw.stopped.count, txids: bw.stopped.rows.slice(0, 20).map(function (m) { return m.txid; }), sweeps: bw.stopped.rows.filter(function (m) { return flaggedSweep(an, m.txid); }).length } } : null;
     return { refs: refs.map(routeName), received: w.received, coins: w.coins, txs: w.txs, fees: w.fees, resting: place(w.resting), unchecked: place(w.unchecked), movedOn: place(w.movedOn), named: place(w.named),
              mixed: { count: w.mixed.count, sats: w.mixed.sats, foreign: w.mixed.foreign, txids: w.mixed.rows.slice(0, 20).map(function (m) { return m.txid; }) }, gap: { count: w.gap.count, sats: w.gap.sats }, beyond: beyond,
              sum: w.sum, off: w.off, closes: w.closes, truncated: w.truncated };
@@ -6617,10 +6628,10 @@
     var relayOn = !!($('reportRelay') && $('reportRelay').checked);
     var money = null, zone = null, patterns = null, losses = null;                                           // computed over what is on screen: the graph of the report is built from its own data
     try {
-      var sub = IO.fromJson(JSON.stringify(base)).graph, subAn = AN.analyse(sub, {}), onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
+      var sub = IO.fromJson(JSON.stringify(base)).graph, subAn = AN.analyse(sub, { service: function (a) { return routeHub(ID.addr(a)); } }), onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
       if (onScreen.length) {
-        var mw = HoplineMoney.where(sub, onScreen, { stop: state.auto.stopLabel ? stopName : null, through: true, mix: coinjoinTx(subAn) });
-        if (mw.received > 0 || mw.coins > 0) { money = reportMoney(mw, onScreen); zone = reportZone(mw, sub); }
+        var mw = HoplineMoney.where(sub, onScreen, { stop: state.auto.stopLabel ? stopName : null, through: true, mix: coinjoinTx([subAn, an]) });
+        if (mw.received > 0 || mw.coins > 0) { money = reportMoney(mw, onScreen, [subAn, an]); zone = reportZone(mw, sub); }
       }
       patterns = reportPatterns(HoplinePatterns.find(sub, subAn));
       var victims = [], threats = [];
