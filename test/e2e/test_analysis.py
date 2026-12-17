@@ -464,3 +464,23 @@ def test_a_guess_on_one_sign_is_called_possible_and_says_to_follow_both_outputs(
     label = fpage.evaluate("(id) => window.__hopline.renderer.data.edgeLabel(window.__hopline.state.graph.edges.get(id))", edge)
     assert "change?" in label and "likely" not in label
     assert "possible or likely change" in low(fpage, "#legend")
+
+
+def test_a_sweep_of_deposit_addresses_is_told_from_a_consolidation_by_the_wallet_it_pays(fpage, mock):
+    """Twelve addresses used once, swept into one wallet: a consolidation until the wallet is known to be busy, then a sweep, and nothing else on the canvas changed in between."""
+    t = tx(mock, 31, [IN(80 + i, 0, "dep%d" % i, 10000 + i) for i in range(12)], [OUT("hub", 119000)])
+    open_query(fpage, tid(31))
+    assert an(fpage)["flags"][t] == ["CONSOL 12→1"], "the wallet it pays is not known to be busy"
+    fpage.evaluate("""(a) => window.__hopline.state.graph.addAddressStats(a, { chain_stats: { tx_count: 14150, funded_txo_sum: 5, spent_txo_sum: 5 }, mempool_stats: { tx_count: 0 } }, { at: 1, source: 'test' })""", addr("hub"))
+    assert an(fpage)["flags"][t] == ["SWEEP 12→1"], "a wallet's transaction count arriving alone is enough to change the finding (the cache notices it)"
+    cl = an(fpage)["clusters"]
+    assert len(cl) == 1 and len(cl[0]["addrs"]) == 12, "its addresses are still one cluster: the service's"
+    click_node(fpage, t); settle(fpage)
+    insp = low(fpage, "#inspBody")
+    assert "service sweeping its deposit addresses" in insp and "has 14,150 transactions" in insp and "people who paid into those addresses are not linked" in insp
+    click_node(fpage, "addr:" + addr("dep3")); settle(fpage)
+    assert "looks like a service sweeping its deposit addresses" in low(fpage, "#inspBody") and "tagging the whole cluster would tag the service" in low(fpage, "#inspBody")
+    fpage.evaluate("() => window.__hopline.refresh()")                       # the panels are redrawn after a look-up; the test changed the graph by hand
+    show_findings(fpage)
+    assert "c1 \u00b7 12 addresses \u00b7 service sweep" in low(fpage, "#anFindings")
+    shot(fpage, "analysis_sweep.png")

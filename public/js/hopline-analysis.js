@@ -4,7 +4,7 @@
  * EVERYTHING HERE IS A HEURISTIC. Each result carries the reasons it was reached so a person can judge it; none of it
  * is proof of who controls what. In particular:
  *   - change guess       which output of a transaction most likely returns to the sender (never "certain")
- *   - patterns           consolidation, batch payment, CoinJoin-like, peel chain (a chain of single-coin payments), round amount,
+ *   - patterns           consolidation (and, as a kind of it, a service sweeping its deposit addresses), batch payment, CoinJoin-like, peel chain (a chain of single-coin payments), round amount,
  *                        and a swap or bridge memo (an OP_RETURN that asks THORChain to swap the payment into another chain's asset, that THORChain writes on a payout or a
  *                        refund it makes, that carries the request ID of a cross-chain service such as Relay, or that is a Rootstock peg-in)
  *   - clusters           addresses spent together in one transaction (the "common-input" rule), leaving out
@@ -26,7 +26,8 @@
     batch: { minOut: 6, maxIn: 3 },                     // a few inputs paying many outputs
     coinjoin: { minIn: 3, minEqual: 3 },                // several owners' inputs, several outputs of exactly the same value to different addresses
     round: { minZeros: 4, minSats: 1000000 },           // an output that is a multiple of 10,000 satoshis (0.0001 BTC) and at least 0.01 BTC: an amount somebody chose
-    peel: { maxRatio: 0.5, minLength: 4, minSmall: 1000 } // one input, two outputs, the small one at most half the large and not dust (satoshis); this many in a row
+    peel: { maxRatio: 0.5, minLength: 4, minSmall: 1000 }, // one input, two outputs, the small one at most half the large and not dust (satoshis); this many in a row
+    sweep: { minIn: 10, minDistinct: 0.9, hubTx: 500 }    // a service sweeping deposit addresses: this many inputs, nearly all from different addresses, into one wallet that is a service or has this many transactions
   };
 
   var COLORS = { consolidation: '#b58cff', batch: '#6be675', coinjoin: '#ff7aa2', peel: '#ffb347', change: '#ff9f43', round: '#2ec4b6', swap: '#d98a3d', omni: '#f0d264' };                // swap is the colour of the SWAP tag too
@@ -127,6 +128,27 @@
     if (eq.count < c.minEqual) return null;
     if (!(eq.count >= 5 || eq.count * 2 >= outs.length)) return null;
     return { equal: eq.count, amount: eq.amount, inputs: owners, outputs: outs.length };
+  }
+
+  /**
+   * A service sweeping its deposit addresses: many inputs, nearly all from different addresses (a deposit address is used once), into ONE output, to a wallet that a list or tag names as a
+   * service (opts.service(address)) or that has a great many transactions (it must be known, from a look-up of the wallet: a wallet whose count is not known is not called a busy one).
+   * An owner tidying up their own coins has the same shape, so the wallet it goes to is what tells the two apart, and it is still a guess: that is why the flag says "looks like".
+   * What it matters for: the input addresses are the service's own, so the people who paid into them are different people. Two payers whose coins were swept together are not linked by it,
+   * and the coins that went in come out mixed with everyone else's.
+   * Returns { inputs, addresses, to (the address paid), why: 'service' | 'busy', txCount } or null. One output rules out a CoinJoin-like transaction, which needs several of the same value.
+   */
+  function sweepLike(v, opts) {
+    if (!v || v.coinbase || !v.complete) return null;
+    var c = Object.assign({}, DEFAULTS.sweep, opts && opts.sweep), outs = payOuts(v), nIn = v.inputs.length;
+    if (nIn < c.minIn || outs.length !== 1 || !outs[0].address) return null;
+    var addrs = inputAddresses(v).length;
+    if (addrs < nIn * c.minDistinct) return null;
+    var to = outs[0].address, node = v.graph.nodes.get(outs[0].id);
+    var svc = !!(opts && typeof opts.service === 'function' && opts.service(to));
+    var count = node && node.type === 'addr' && node.txCount != null ? node.txCount : null;       // the count of a wallet whose balance was looked up is the whole chain's, though its history was not read
+    if (!svc && !(count != null && count >= c.hubTx)) return null;
+    return { inputs: nIn, addresses: addrs, to: to, why: svc ? 'service' : 'busy', txCount: count };
   }
 
   /**
@@ -319,9 +341,17 @@
     if (!v || v.coinbase || !v.complete) return flags;
     var cfg = { consolidation: Object.assign({}, DEFAULTS.consolidation, opts && opts.consolidation), batch: Object.assign({}, DEFAULTS.batch, opts && opts.batch) };
     var outs = payOuts(v), nIn = v.inputs.length;
-    var mix = coinjoinLike(v, opts);
+    var mix = coinjoinLike(v, opts), sw = null;
     if (mix) flags.push({ kind: 'coinjoin', short: 'COINJOIN?', color: COLORS.coinjoin,
                           title: 'Looks like a CoinJoin: ' + mix.inputs + ' input wallets and ' + mix.equal + ' outputs of exactly ' + btc(mix.amount) + '. Addresses spent together here are probably not one owner, so they are not clustered.' });
+    else if ((sw = sweepLike(v, opts))) {
+      // still a consolidation as far as the settings and the counts go (the same checkbox, the same colour); the text and the badge say which sort
+      flags.push({ kind: 'consolidation', sweep: true, short: 'SWEEP ' + nIn + '→1', color: COLORS.consolidation,
+                   title: 'Looks like a service sweeping its deposit addresses: ' + nIn + ' inputs from ' + sw.addresses + ' different addresses into one wallet that '
+                          + (sw.why === 'service' ? 'a list or a tag names as a service' : 'has ' + fmtSat(sw.txCount) + ' transactions') + '. The input addresses are probably the service\'s own, so they are treated as one owner, '
+                          + 'but the people who paid into them are different people: two payers whose coins were swept together are not linked by it, and the coins that went in come out mixed with everyone else\'s. '
+                          + 'A guess from the shape and the busy wallet, not a name: an owner tidying up their own coins into a busy wallet looks the same.' });
+    }
     else if (nIn >= cfg.consolidation.minIn && outs.length <= cfg.consolidation.maxOut) {
       flags.push({ kind: 'consolidation', short: 'CONSOL ' + nIn + '→' + outs.length, color: COLORS.consolidation,
                    title: 'Consolidation: ' + nIn + ' inputs gathered into ' + outs.length + ' output' + (outs.length === 1 ? '' : 's') + '. Usually one owner tidying up their coins.' });
@@ -484,7 +514,9 @@
   /**
    * Addresses spent together as inputs of one transaction are assumed to share an owner (the common-input rule).
    * Not applied to CoinJoin-like transactions, nor to any whose node has noCluster = true (excluded by hand).
-   * Returns { list: [{label, id, addrs: [vertexId], txs: [txid], size}], byAddr: Map(vertexId -> cluster), skipped: {coinjoin, excluded} }.
+   * A sweep of deposit addresses (sweepLike) IS applied, because its input addresses really are one owner: the service. The cluster says so (`service`, and which transactions: `sweeps`), so that
+   * nobody reads it as "the people who paid into these addresses are linked". (Name suggestions rest on it: an exchange sweeping its deposit addresses into its own named wallet.)
+   * Returns { list: [{label, id, addrs: [vertexId], txs: [txid], sweeps: [txid of the sweeps among txs], service: some of its links are sweeps, size}], byAddr: Map(vertexId -> cluster), skipped: {coinjoin, excluded} }.
    */
   function clusters(graph, opts) {
     var parent = new Map(), links = [], skipped = { coinjoin: 0, excluded: 0 };
@@ -500,7 +532,7 @@
       if (n.noCluster === true) { skipped.excluded++; return; }
       if (coinjoinLike(v, opts)) { skipped.coinjoin++; return; }
       for (var i = 1; i < addrs.length; i++) union(addrs[0].id, addrs[i].id);
-      links.push({ txid: v.txid, first: addrs[0].id });
+      links.push({ txid: v.txid, first: addrs[0].id, sweep: !!sweepLike(v, opts) });
     });
     var groups = new Map();
     parent.forEach(function (p, id) { var r = find(id); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(id); });
@@ -508,10 +540,10 @@
     groups.forEach(function (members, root) {
       if (members.length < 2) return;
       members.sort();
-      list.push({ id: root, addrs: members, size: members.length, txs: [] });
+      list.push({ id: root, addrs: members, size: members.length, txs: [], sweeps: [], service: false });
     });
     var byRoot = new Map(); list.forEach(function (cl) { byRoot.set(cl.id, cl); });
-    links.forEach(function (l) { var cl = byRoot.get(find(l.first)); if (cl) cl.txs.push(l.txid); });
+    links.forEach(function (l) { var cl = byRoot.get(find(l.first)); if (cl) { cl.txs.push(l.txid); if (l.sweep) { cl.sweeps.push(l.txid); cl.service = true; } } });
     list.sort(function (a, b) { return b.size - a.size || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
     var byAddr = new Map();
     list.forEach(function (cl, i) { cl.label = 'C' + (i + 1); cl.addrs.forEach(function (a) { byAddr.set(a, cl); }); });
@@ -568,6 +600,7 @@
   var CARRY = [
     ['coinjoin', /^COINJOIN\?$/],
     ['consolidation', /^CONSOL \d{1,5}→\d{1,5}$/],
+    ['consolidation', /^SWEEP \d{1,5}→1$/, 'a service sweep (many inputs from different addresses into one busy wallet)'],
     ['batch', /^BATCH \d{1,5}→\d{1,5}$/],
     ['round', /^ROUND \d[\d.]{0,14} BTC$/],
     ['swap', /^(?:SWAP OUT|SWAP REFUND|PEG-IN RSK|SWAP ID|SWAP → [A-Z0-9]{1,12})$/],
@@ -586,7 +619,7 @@
         if (!CARRY[i][1].test(x)) continue;
         var kind = CARRY[i][0];
         out.push({ kind: kind, short: x, color: COLORS[kind], carried: true,
-                   title: 'The sender\'s Hopline marked this transaction as ' + CARRY_SAYS[kind] + ' (' + x + '). Only part of the transaction is on this canvas, so this has not been checked here: '
+                   title: 'The sender\'s Hopline marked this transaction as ' + (CARRY[i][2] || CARRY_SAYS[kind]) + ' (' + x + '). Only part of the transaction is on this canvas, so this has not been checked here: '
                           + 'load it in full (Show backward or Show forward) to see what the data says.' });
         return;
       }
@@ -683,7 +716,7 @@
   }
 
   return {
-    DEFAULTS: DEFAULTS, COLORS: COLORS, CHAIN_COLORS: CHAIN_COLORS, txView: txView, fingerprint: fingerprint, sameWallet: sameWallet, payOuts: payOuts, classify: classify, roundFlag: roundFlag, omniOf: omniOf, omniParties: omniParties, omniFlag: omniFlag, swapMemo: swapMemo, outMemo: outMemo, rootstockMemo: rootstockMemo, swapGoesIn: swapGoesIn, requestIdMemo: requestIdMemo, swapOf: swapOf, swapText: swapText, swapLabel: swapLabel, swapFlag: swapFlag, coinjoinLike: coinjoinLike, guessChange: guessChange, changeTitle: changeTitle, changeCaution: changeCaution,
+    DEFAULTS: DEFAULTS, COLORS: COLORS, CHAIN_COLORS: CHAIN_COLORS, txView: txView, fingerprint: fingerprint, sameWallet: sameWallet, payOuts: payOuts, classify: classify, sweepLike: sweepLike, roundFlag: roundFlag, omniOf: omniOf, omniParties: omniParties, omniFlag: omniFlag, swapMemo: swapMemo, outMemo: outMemo, rootstockMemo: rootstockMemo, swapGoesIn: swapGoesIn, requestIdMemo: requestIdMemo, swapOf: swapOf, swapText: swapText, swapLabel: swapLabel, swapFlag: swapFlag, coinjoinLike: coinjoinLike, guessChange: guessChange, changeTitle: changeTitle, changeCaution: changeCaution,
     CHANGE_SIGNALS: CHANGE_SIGNALS, signalOf: signalOf, peelStep: peelStep, peelChains: peelChains, clusters: clusters, suggestNames: suggestNames, analyse: analyse, carriedFlags: carriedFlags, successors: successors, rank: function (c) { return CONFIDENCE[c] || 0; }
   };
 }));
