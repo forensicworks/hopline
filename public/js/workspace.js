@@ -7,7 +7,7 @@
   'use strict';
 
   var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, balanceOf = M.balanceOf;
-  var ID = M.ID, SH = HoplineShare, MF = HoplineManifest;
+  var ID = M.ID, SH = HoplineShare, MF = HoplineManifest, TXT = HoplineText;
   var KNOWN_BASE = window.HOPLINE_KNOWN || {};
   var KNOWN = Object.assign({}, KNOWN_BASE);              // the built-in list plus the label packs that are switched on, rebuilt in place by rebuildKnown()
   var SAMPLE = '0f58c9a7aee48bd72ffd929fd3ac80bf95db5be13a6493b2f954de9ae659710d';
@@ -2236,7 +2236,7 @@
     if (state.selectedFrom && !backTarget()) state.selectedFrom = null;                  // the selection is not what Select all made any more: it is forgotten, even if the same vertices are picked again by hand
     renderer.setSelection(Array.from(state.selected)); renderer.selectedEdge = state.selectedEdge;
     if (!holdRight && (state.selected.size || state.selectedEdge)) state.rightTab = 'details';
-    showInspector(); updateTraceUi(); updateAutoUi(); detMarkSel(); autoReadSoon();
+    showInspector(); updateTraceUi(); updateAutoUi(); detMarkSel(); autoReadSoon(); textRefresh();
   }
 
   /** Put text on the clipboard. `what` names it in the message ("address", "3 transaction ids"). Falls back to the old way where the clipboard API is not offered. */
@@ -5099,6 +5099,90 @@
     box.appendChild(el('p', { 'class': 'hint', text: 'A model\'s text is not evidence. Check each claim against the transactions before it goes into a report.' }));
   }
 
+  // ---- text to read: the addresses and transaction ids in any pasted text ---------------------------------------------------------------
+  // A ransom note, an e-mail or a log is pasted, and every address and transaction id in it is listed with its checksum result and what the canvas says about it. Nothing is looked up until
+  // a row is pressed, and the text is never kept: not in the session, an export, a link or the report.
+  var textScan = null;                                                                       // what the last reading found, in memory only
+  /** The transactions that are selected (at most 5): a payment you are looking at is checked against the addresses in the text as well. */
+  function textSelectedTxids() {
+    var out = [];
+    state.selected.forEach(function (id) { var n = state.graph.nodes.get(id); if (n && n.type === 'tx' && out.length < 5) out.push(n.txid); });
+    return out;
+  }
+  function textRead() {
+    var text = $('textIn').value;
+    if (!text.trim()) { textScan = null; textRender(); toast('Paste some text first.', true); return; }
+    textScan = TXT.scan(text); textRender();
+  }
+  function textClear() { $('textIn').value = ''; textScan = null; textRender(); }
+  /** The graph or the selection changed: say again what is on the canvas, if there is something to say it about. */
+  function textRefresh() { if (textScan && $('textSection') && $('textSection').open) textRender(); }
+  /** One listed id or address: press it to bring it into view, or to add it when it is not on the canvas. */
+  function textRow(i, rel) {
+    var id = i.kind === 'tx' ? ID.tx(i.value) : ID.addr(i.value), here = rel.here[id], what = i.kind === 'tx' ? 'the transaction ID' : 'the address';
+    if (!i.valid) {
+      return el('div', { 'class': 'rowcopy' }, [el('p', { 'class': 'hint bad', text: S.shortId(i.as, 14) + ' does not check out (line ' + i.line + (i.count > 1 ? ', ' + i.count + ' times' : '') + '). ' + i.message }), copyBtn(i.as, 'what the text has')]);
+    }
+    var shown = !!here && findIsShown(id), status = shown ? 'on the canvas' : !here ? 'not loaded' : i.kind === 'tx' && !here.loaded ? 'known, not loaded' : 'loaded, not shown';
+    var main = el('button', { type: 'button', 'class': 'linkrow', title: shown ? 'Select it and bring it into view' : here ? 'Bring it onto the canvas' : 'Add it to the canvas: it is looked up in the data source you chose',
+                              onclick: function () { if (here) findGo(id); else openQuery(i.value); } },
+                  [el('span', { 'class': 'mono', text: S.shortId(i.value, 10) }), el('span', { 'class': 'amt', text: status + ' · line ' + i.line + (i.count > 1 ? ' · ×' + i.count : '') })]);
+    return el('div', { 'class': 'rowcopy' }, [main, copyBtn(i.value, what)]);
+  }
+  /** What a transaction does with the addresses in the text, in words. */
+  function textRelation(r) {
+    var box = el('div', { 'class': 'textrel' }), id = ID.tx(r.txid);
+    box.appendChild(el('button', { type: 'button', 'class': 'linkrow', title: 'Select it and bring it into view', onclick: function () { findGo(id); } },
+                       [el('span', { 'class': 'mono', text: S.shortId(r.txid, 10) }), el('span', { 'class': 'amt', text: (r.inText ? 'in the text' : 'selected') + (r.loaded ? '' : ' · not loaded') })]));
+    r.pays.forEach(function (p) {
+      box.appendChild(el('div', { 'class': 'rowcopy' }, [el('p', { 'class': 'hint ok', text: 'Pays ' + S.fmtBtc(p.sats) + ' BTC to ' + S.shortId(p.address, 8) + ' (output ' + p.outputs.join(', ') + ')' }), copyBtn(p.address, 'the address')]));
+    });
+    r.spends.forEach(function (p) {
+      box.appendChild(el('div', { 'class': 'rowcopy' }, [el('p', { 'class': 'hint ok', text: 'Spends ' + S.fmtBtc(p.sats) + ' BTC from ' + S.shortId(p.address, 8) + ' (input ' + p.inputs.join(', ') + ')' }), copyBtn(p.address, 'the address')]));
+    });
+    if (!r.pays.length && !r.spends.length)
+      box.appendChild(el('p', { 'class': 'hint' + (r.partial ? '' : ' bad'), text: r.partial
+        ? 'None of the addresses in the text is among the inputs and outputs that are loaded here' + (r.loaded ? ' (only some of them are)' : ' (the transaction is not loaded: only what other transactions say of it is known)') + ', so this does not say that none of them is there.'
+        : 'None of the addresses in the text is an input or an output of this transaction.' }));
+    return box;
+  }
+  function textRender() {
+    var box = $('textOut'), count = $('textCount'); box.textContent = '';
+    if (!textScan) { count.textContent = ''; return; }
+    var items = textScan.items, c = TXT.counts(items), parts = [];
+    count.textContent = items.length ? '(' + items.length + ')' : '';
+    if (c.addresses) parts.push(plural(c.addresses, 'address', 'addresses'));
+    if (c.transactions) parts.push(plural(c.transactions, 'transaction ID'));
+    var say = parts.length ? 'Found ' + parts.join(' and ') + '.' : 'No Bitcoin address or transaction ID in the text.';
+    if (c.invalid) say += ' ' + plural(c.invalid, 'string') + (c.invalid === 1 ? ' looks' : ' look') + ' like an address but ' + (c.invalid === 1 ? 'does' : 'do') + ' not check out.';
+    say += ' Read ' + fmtInt(textScan.chars) + ' characters' + (textScan.cutText ? ' (the text is longer than that: the rest was not read)' : '') + '.' + (textScan.cutItems ? ' ' + fmtInt(textScan.cutItems) + ' more were found than the list holds.' : '');
+    box.appendChild(el('p', { 'class': 'hint', text: say }));
+    if (!items.length) return;
+    var rel = TXT.against(state.graph, items, textSelectedTxids()), shown = 0, LIMIT = TXT.MAX_SHOWN;
+    function group(title, list) {
+      if (!list.length) return;
+      box.appendChild(el('span', { 'class': 'lbl', text: title + ' (' + list.length + ')' }));
+      list.slice(0, LIMIT).forEach(function (i) { box.appendChild(textRow(i, rel)); shown++; });
+      if (list.length > LIMIT) box.appendChild(el('p', { 'class': 'hint', text: (list.length - LIMIT) + ' more, not shown: copy the list to read them all.' }));
+    }
+    group('Addresses', items.filter(function (i) { return i.kind === 'addr' && i.valid; }));
+    group('Transaction IDs', items.filter(function (i) { return i.kind === 'tx'; }));
+    group('Look like addresses but do not check out', items.filter(function (i) { return i.kind === 'addr' && !i.valid; }));
+    var todo = items.filter(function (i) { return i.valid && !rel.here[i.kind === 'tx' ? ID.tx(i.value) : ID.addr(i.value)]; }), row = el('div', { 'class': 'row wrap' });
+    if (todo.length) row.appendChild(el('button', { type: 'button', id: 'btnTextAdd', title: 'Add them to the workspace, at most ' + ADD_MAX + ' at a time: each is looked up in the data source you chose',
+                                                    onclick: function () { openQuery(todo.slice(0, ADD_MAX).map(function (i) { return i.value; }).join(' ')); } },
+                                       [todo.length > ADD_MAX ? 'Add the first ' + ADD_MAX + ' of the ' + todo.length + ' that are not loaded' : todo.length === 1 ? 'Add the one that is not loaded' : 'Add the ' + todo.length + ' that are not loaded']));
+    var addrs = items.filter(function (i) { return i.kind === 'addr' && i.valid; }).map(function (i) { return i.value; }), txs = items.filter(function (i) { return i.kind === 'tx'; }).map(function (i) { return i.value; });
+    if (addrs.length) row.appendChild(el('button', { type: 'button', onclick: function () { copy(addrs.join(NL), 'the addresses'); } }, ['Copy the addresses']));
+    if (txs.length) row.appendChild(el('button', { type: 'button', onclick: function () { copy(txs.join(NL), 'the transaction IDs'); } }, ['Copy the transaction IDs']));
+    if (row.childNodes.length) box.appendChild(row);
+    if (rel.relations.length) {
+      box.appendChild(el('span', { 'class': 'lbl', text: 'Transactions against the addresses in the text' }));
+      rel.relations.slice(0, 10).forEach(function (r) { box.appendChild(textRelation(r)); });
+      box.appendChild(el('p', { 'class': 'hint', text: 'An address in a text is what its writer says. That a transaction pays it shows that money went there, not who wrote the text or who controls the address. Select a transaction on the canvas to see it here too.' }));
+    }
+  }
+
   // ---- actions the model proposes: a checklist under its answer. The model only proposes; nothing runs until a person presses Apply -------------------
   var AI_RING_MS = 8000, aiRingTimer = null;
   ai.acts = []; ai.appliedFor = ''; ai.applied = new Set(); ai.res = null;                   // the rows now shown, which (by place in the block) were applied for this answer, and what the check of that answer found
@@ -5259,6 +5343,8 @@
     $('aiAsk').addEventListener('click', aiAsk);
     $('aiTest').addEventListener('click', aiTest);
     $('aiCheck').addEventListener('click', aiCheckNow);
+    $('btnTextRead').addEventListener('click', textRead); $('btnTextClear').addEventListener('click', textClear);
+    $('textSection').addEventListener('toggle', textRefresh);
     $('aiActions').addEventListener('change', function () { state.assist.actions = this.checked; savePrefs(); syncAssistUi(); aiActionsNow(true); });
     $('aiCopyAnswer').addEventListener('click', function () { var t = $('aiText').value; if (t.trim()) copy(t, 'the answer'); else toast('There is no answer to copy.', true); });
     $('aiEndpoint').addEventListener('input', function () { state.assist.endpoint = this.value.slice(0, 300); savePrefs(); aiModelOffer([]); syncAssistUi(); });
@@ -6168,7 +6254,7 @@
     state.graph.refreshDerived();
     updateTimebar(); updateAmount(); updateScriptChips();
     refresh({ relayout: true, fit: !!o.fit });
-    showInspector(true);
+    showInspector(true); textRefresh();
     renderStepBar();
     syncUpdateBtn();
   }
