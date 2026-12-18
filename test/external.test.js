@@ -392,7 +392,7 @@ test('the second source is a third party for transactions, asked slowly, and giv
   assert.ok(d.paceMs >= 700, 'a service with a request limit is asked slowly');
   assert.equal(d.url(BC_TX), 'https://blockchain.info/rawtx/' + BC_TX);
   assert.notEqual(d.manyId, X.source('blockcypher').manyId, 'its own button for a selection');
-  assert.equal(X.list('tx').filter((s) => s.third !== false).length, 2, 'two services that need a tick');
+  assert.equal(X.list('tx').filter((s) => s.third !== false && !s.peer).length, 2, 'two services that need a tick for a transaction id (the third source asks about a peer, in its own card)');
 });
 
 test('firstSeen gives the earliest time any service recorded on a transaction, and the report rows keep the two services apart', () => {
@@ -410,7 +410,7 @@ test('firstSeen gives the earliest time any service recorded on a transaction, a
 });
 
 test('sources are for wallets or for transactions: list, entries and the file each keep to their own kind', () => {
-  assert.deepEqual(X.list().map((s) => s.id), ['arkham']); assert.deepEqual(X.list('tx').map((s) => s.id), ['blockcypher', 'blockchaincom', 'chainwindow']); assert.deepEqual(X.list('all').map((s) => s.id), ['arkham', 'blockcypher', 'blockchaincom', 'chainwindow']);
+  assert.deepEqual(X.list().map((s) => s.id), ['arkham']); assert.deepEqual(X.list('tx').map((s) => s.id), ['blockcypher', 'blockchaincom', 'chainwindow', 'relaynet']); assert.deepEqual(X.list('all').map((s) => s.id), ['arkham', 'blockcypher', 'blockchaincom', 'chainwindow', 'relaynet']);
   assert.throws(() => X.register({ id: 'odd', name: 'x', kind: 'block', lookup() {}, clean() {}, describe() {} }), /wallets \(addr\) or for transactions \(tx\)/);
   const ext = X.cleanExt({ blockcypher: X.toBlockcypherExt(bcReply(), 1700000000) }, 'tx');
   const txNode = { type: 'tx', txid: BC_TX, time: secs('2026-03-04T10:24:49Z'), ext };
@@ -448,4 +448,163 @@ test('relayHost gives the address of a peer without its port or brackets, to pas
   const peer = fields.find((r) => r[0] === 'Peer that passed it on');
   assert.deepEqual([peer[1], peer[2]], ['203.0.113.9:8333', '203.0.113.9'], 'the card gets the text to copy as the third value of the row');
   assert.ok(fields.filter((r) => r[2]).length === 1, 'and no other row has one');
+});
+
+// ---- RIPEstat: whose network a peer is on. The replies are made up, in the shape RIPEstat answers, with documentation addresses and invented names.
+const rRoute = (over) => ({ status: 'ok', data: Object.assign({ announced: true, asns: [{ asn: 64496, holder: 'EXAMPLE-AS Example Hosting Ltd' }], resource: '203.0.113.0/24', type: 'prefix' }, over) });
+const rWhoisRipe = () => ({ status: 'ok', data: { authorities: ['ripe'], records: [[{ key: 'inetnum', value: '203.0.113.0 - 203.0.113.255' }, { key: 'netname', value: 'EXAMPLE-NET' }, { key: 'descr', value: 'Example Hosting Ltd' }, { key: 'descr', value: 'second line' },
+  { key: 'country', value: 'NL' }, { key: 'status', value: 'ASSIGNED PA' }, { key: 'admin-c', value: 'XX1-RIPE' }]] } });
+const rWhoisArin = () => ({ status: 'ok', data: { authorities: ['arin'], records: [
+  [{ key: 'NetRange', value: '198.51.100.0 - 198.51.100.255' }, { key: 'CIDR', value: '198.51.100.0/24' }, { key: 'NetName', value: 'EXAMPLE-ARIN' }, { key: 'NetType', value: 'Direct Allocation' }, { key: 'Organization', value: 'Example Networks Inc (EXN)' }],
+  [{ key: 'OrgAbuseEmail', value: 'abuse@example.net' }, { key: 'OrgAbusePhone', value: '+1-555-0100' }],
+  [{ key: 'OrgName', value: 'Example Networks Inc' }, { key: 'Country', value: 'US' }, { key: 'Address', value: '1 Example Street' }]] } });
+const rFetch = (over) => fakeFetch((url) => /prefix-overview/.test(url) ? resp(200, (over && over.route) || rRoute()) : resp(200, (over && over.whois) || rWhoisRipe()));
+const LABEL = 'AS64496 EXAMPLE-AS Example Hosting Ltd';
+
+test('lookupablePeer: a public IPv4 or IPv6 address can be looked up; a Tor address, a private one and anything else cannot, and says why', () => {
+  const ok = { '203.0.113.9:8333': '203.0.113.9', '203.0.113.9': '203.0.113.9', '[2001:db8::1]:8333': '2001:db8::1', '2001:DB8::1': '2001:db8::1', '1:2:3:4:5:6:7:8': '1:2:3:4:5:6:7:8', '[::ffff:8.8.8.8]:8333': '8.8.8.8', '172.32.0.1': '172.32.0.1' };
+  Object.keys(ok).forEach((k) => assert.deepEqual(X.lookupablePeer(k), { host: ok[k] }, k));
+  ['abcdefghijklmnop.onion:8333'].forEach((k) => assert.deepEqual(X.lookupablePeer(k), { host: '', why: 'onion' }, k));
+  ['10.1.2.3:8333', '192.168.0.5', '100.64.0.1', '172.16.0.1', '172.31.255.255', '127.0.0.1', '0.0.0.0', '169.254.1.1', '224.0.0.1', '255.255.255.255', '::1', 'fe80::1', 'fd00::5', 'ff02::1', '[::ffff:10.0.0.1]:8333']
+    .forEach((k) => assert.deepEqual(X.lookupablePeer(k), { host: '', why: 'private' }, k));
+  ['', null, undefined, 5, 'abc', '::', '999.1.1.1', '2001:db8:::1', '2001:db8::1::2', '1:2:3:4:5:6:7::8', '1:2:3:4:5:6:7:8:9', '1:2:3:4:5:6:7', '<b>1.2.3.4</b>', '1.2.3.4; drop', 'javascript:alert(1)']
+    .forEach((k) => assert.deepEqual(X.lookupablePeer(k), { host: '', why: 'none' }, String(k)));
+});
+
+test('parseRipePrefix reads the networks that announce an address and nothing it cannot trust', () => {
+  assert.deepEqual(X.parseRipePrefix(rRoute()), { announced: true, prefix: '203.0.113.0/24', asns: [{ asn: 64496, holder: 'EXAMPLE-AS Example Hosting Ltd' }] });
+  assert.deepEqual(X.parseRipePrefix(rRoute({ announced: false, asns: [] })), { announced: false, prefix: '203.0.113.0/24', asns: [] }, 'not announced: no network');
+  const many = X.parseRipePrefix(rRoute({ asns: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ asn: n, holder: 'H' + n })) }));
+  assert.equal(many.asns.length, 5, 'at most five networks');
+  assert.deepEqual(X.parseRipePrefix(rRoute({ asns: [{ asn: '64497', holder: 'x\u0000y\n z' }, { asn: 'abc', holder: 'no number' }, { asn: -3 }, null, 'text'] })).asns, [{ asn: 64497, holder: 'x y z' }], 'a number as text is read, junk is dropped, control characters are not kept');
+  assert.equal(X.parseRipePrefix(rRoute({ resource: '<script>1</script>' })).prefix, '', 'a prefix that is not one is not kept');
+  [null, undefined, 5, 'x', [], {}, { data: 5 }, { data: { asns: 'x' } }].forEach((v) => assert.deepEqual(X.parseRipePrefix(v), { announced: false, prefix: '', asns: [] }));
+  assert.equal(X.parseRipePrefix(rRoute({ announced: 'yes' })).announced, false, 'announced means true, not something that looks like it');
+});
+
+test('parseRipeWhois reads the name, range, owner, country and status the registries give, in their different spellings, and reads no contact data', () => {
+  assert.deepEqual(X.parseRipeWhois(rWhoisRipe()), { registry: 'ripe', range: '203.0.113.0 - 203.0.113.255', netName: 'EXAMPLE-NET', org: 'Example Hosting Ltd', country: 'NL', status: 'ASSIGNED PA' }, 'the first of several descr lines');
+  const arin = X.parseRipeWhois(rWhoisArin());
+  assert.deepEqual(arin, { registry: 'arin', range: '198.51.100.0/24', netName: 'EXAMPLE-ARIN', org: 'Example Networks Inc (EXN)', country: 'US', status: 'Direct Allocation' }, 'another registry, other key names, the country from a later record');
+  assert.ok(!JSON.stringify(arin).includes('abuse@') && !JSON.stringify(arin).includes('555') && !JSON.stringify(arin).includes('Example Street'), 'the contact name, e-mail address, telephone number and street are not read');
+  const contactOnly = X.parseRipeWhois({ data: { authorities: ['arin'], records: [[{ key: 'NetName', value: 'N' }], [{ key: 'OrgAbuseEmail', value: 'abuse@example.net' }, { key: 'OrgTechName', value: 'A Person' }, { key: 'OrgTechPhone', value: '+1-555-0100' }]] } });
+  assert.deepEqual([contactOnly.netName, contactOnly.org], ['N', ''], 'with no owner named, a contact is not taken for one');
+  assert.equal(X.parseRipeWhois({ data: { authorities: ['elsewhere'], records: [] } }).registry, '', 'a registry that is not one of the five is not kept');
+  [null, undefined, 5, 'x', [], {}, { data: { records: 'x' } }, { data: { records: [5, null, [null, { key: 7 }]] } }].forEach((v) => assert.deepEqual(X.parseRipeWhois(v), { registry: '', range: '', netName: '', org: '', country: '', status: '' }));
+  assert.equal(X.parseRipeWhois({ data: { records: [[{ key: 'netname', value: 'N'.repeat(500) }]] } }).netName.length, 120, 'capped');
+});
+
+test('toRipeExt keeps the network, the registry record, the peer without its port and a small raw copy; cleanExt keeps only that, on a transaction', () => {
+  const url = X.ripestatUrl('prefix-overview', '203.0.113.9');
+  const e = X.toRipeExt(rRoute(), rWhoisRipe(), '203.0.113.9:8333', 1700000000, url, true);
+  assert.deepEqual([e.found, e.announced, e.relay, e.prefix, e.asn, e.asName, e.netName, e.country, e.registry, e.registryRead, e.at, e.url],
+                   [true, true, '203.0.113.9', '203.0.113.0/24', 64496, 'EXAMPLE-AS Example Hosting Ltd', 'EXAMPLE-NET', 'NL', 'ripe', true, 1700000000, url]);
+  assert.ok(e.raw.includes('64496') && e.raw.includes('EXAMPLE-NET') && !e.raw.includes('XX1-RIPE'), 'what was read, not the whole reply');
+  assert.equal(X.networkLabel(e), LABEL);
+  const clean = X.cleanExt({ relaynet: e, blockcypher: 5, nonsense: { a: 1 } }, 'tx');
+  assert.deepEqual(Object.keys(clean), ['relaynet'], 'unknown and malformed entries are dropped');
+  assert.deepEqual(clean.relaynet, e, 'a stored entry survives the file unchanged');
+  assert.equal(X.cleanExt({ relaynet: e }, 'addr'), null, 'a wallet does not take the network of a peer');
+  const hostile = X.cleanExt({ relaynet: Object.assign({}, e, { relay: '<b>1.2.3.4</b>', asn: '9; drop', asName: 'x'.repeat(900), prefix: 'javascript:1', registry: 'evil', url: 'javascript:alert(1)', raw: 'r'.repeat(9000), extra: 1, otherAsns: [{ asn: 64498, holder: 'ok' }, { asn: 0 }, 7] }) }, 'tx').relaynet;
+  assert.deepEqual([hostile.relay, hostile.asn, hostile.asName.length, hostile.prefix, hostile.registry, hostile.url, hostile.raw.length, 'extra' in hostile, hostile.otherAsns], ['', null, 160, '', '', undefined, X.RAW_LIMIT + 1, false, [{ asn: 64498, holder: 'ok' }]]);
+  const notAnnounced = X.toRipeExt(rRoute({ announced: false, asns: [] }), rWhoisRipe(), '203.0.113.9', 1, '', true);
+  assert.deepEqual([notAnnounced.found, notAnnounced.announced, notAnnounced.asn, X.networkLabel(notAnnounced)], [true, false, null, 'registered as EXAMPLE-NET (NL), not announced'], 'the registry knows the range although no network announces it');
+  const nothing = X.toRipeExt(rRoute({ announced: false, asns: [] }), { data: { authorities: ['ripe'], records: [] } }, '203.0.113.9', 1, '', true);
+  assert.deepEqual([nothing.found, X.networkLabel(nothing)], [false, '']);
+  assert.equal(X.toRipeExt(rRoute(), null, '203.0.113.9', 1, '', false).registryRead, false, 'the registry reply could not be read');
+});
+
+test('lookupRipe sends the peer\'s address and nothing else, twice, with no cookies and no referrer, and every failure has a kind', async () => {
+  const f = rFetch();
+  const r = await X.lookupRipe({ fetch: f, relay: '203.0.113.9:8333' });
+  assert.deepEqual(f.calls.map((c) => c.url), ['https://stat.ripe.net/data/prefix-overview/data.json?resource=203.0.113.9', 'https://stat.ripe.net/data/whois/data.json?resource=203.0.113.9'], 'the routing, then the registry; the port is not sent');
+  f.calls.forEach((c) => { assert.equal(c.init.credentials, 'omit'); assert.equal(c.init.referrerPolicy, 'no-referrer'); });
+  assert.deepEqual([r.found, r.ext.asn, r.ext.netName, r.ext.relay, r.ext.url], [true, 64496, 'EXAMPLE-NET', '203.0.113.9', f.calls[0].url]);
+  const v6 = rFetch(); await X.lookupRipe({ fetch: v6, relay: '[2001:db8::1]:8333' });
+  assert.equal(v6.calls[0].url, 'https://stat.ripe.net/data/prefix-overview/data.json?resource=2001%3Adb8%3A%3A1', 'an IPv6 address is encoded');
+  const kind = (handler, relay) => X.lookupRipe({ fetch: handler, relay: relay || '203.0.113.9' }).then(() => 'ok', (e) => e.kind);
+  assert.equal(await kind(() => Promise.resolve(resp(429, { status: 'error' }))), 'rate');
+  assert.equal(await kind(() => Promise.resolve(resp(500, 'x'))), 'upstream');
+  assert.equal(await kind(() => Promise.resolve(resp(200, 'not json'))), 'bad');
+  assert.equal(await kind(() => Promise.resolve(resp(200, '[1,2]'))), 'bad');
+  assert.equal(await kind(() => Promise.resolve(resp(200, { status: 'error', data: {} }))), 'upstream', 'an error that RIPE NCC reports with HTTP 200');
+  assert.equal(await kind(() => Promise.reject(new Error('offline'))), 'network');
+  const g = fakeFetch(() => resp(200, {}));
+  for (const [relay, why] of [['abcdefghijklmnop.onion:8333', 'Tor'], ['10.0.0.1:8333', 'private'], ['', 'No peer'], [undefined, 'No peer'], ['not an address', 'No peer']]) {
+    const e = await X.lookupRipe({ fetch: g, relay }).then(() => null, (x) => x);
+    assert.ok(e && e.kind === 'nopeer' && e.message.includes(why), String(relay) + ': ' + (e && e.message));
+  }
+  assert.equal(g.calls.length, 0, 'nothing is sent when there is no public address to look up');
+  const hang = (url, init) => new Promise((_, rej) => { init.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))); });
+  await assert.rejects(X.lookupRipe({ fetch: hang, relay: '203.0.113.9', timeoutMs: 30 }), (e) => e.kind === 'timeout');
+});
+
+test('lookupRipe keeps the routing when the registry cannot be read after it, and fails when the routing cannot', async () => {
+  const noRegistry = fakeFetch((url) => /prefix-overview/.test(url) ? resp(200, rRoute()) : resp(500, 'down'));
+  const r = await X.lookupRipe({ fetch: noRegistry, relay: '203.0.113.9' });
+  assert.deepEqual([r.found, r.ext.asn, r.ext.registryRead, r.ext.netName], [true, 64496, false, ''], 'the answer is the routing, and says the registry was not read');
+  assert.ok(X.source('relaynet').explain(r.ext).includes('registry record could not be read'));
+  const down = fakeFetch((url) => /prefix-overview/.test(url) ? resp(503, 'down') : resp(200, rWhoisRipe()));
+  await assert.rejects(X.lookupRipe({ fetch: down, relay: '203.0.113.9' }), (e) => e.kind === 'upstream');
+  assert.equal(down.calls.length, 1, 'the registry is not asked when the routing failed');
+});
+
+test('the source for a peer is a third party for a peer, asked slowly, kept apart from the time evidence and out of the one-line texts', () => {
+  const d = X.source('relaynet');
+  assert.deepEqual([d.kind, d.third, d.peer, d.host, d.name, d.report], ['tx', true, true, 'stat.ripe.net', 'RIPE NCC (RIPEstat)', undefined], 'not a first-seen source: the report\'s time table does not list it as one');
+  assert.ok(d.paceMs >= 500);
+  assert.ok(d.ask.tip.includes('IP address (not the transaction id)') && d.ask.manyTip.includes('not the transaction ids'), 'its buttons say that the peer\'s address is what is sent');
+  assert.deepEqual(X.list('tx').filter((s) => s.peer).map((s) => s.id), ['relaynet']);
+  const node = { type: 'tx', txid: BC_TX, time: secs('2026-03-04T10:24:49Z'), ext: { blockcypher: X.toBlockcypherExt(bcReply(), 1700000000), relaynet: X.toRipeExt(rRoute(), rWhoisRipe(), '203.0.113.9:8333', 1700000001, '', true) } };
+  assert.deepEqual(X.entries(node).map((e) => e.source), ['blockcypher'], 'what it says about the peer does not go into the CSV, as the peer does not');
+  assert.deepEqual(X.describe('relaynet', node.ext.relaynet).label, LABEL);
+  const rows = X.source('relaynet').fields(node.ext.relaynet);
+  assert.deepEqual(rows.filter((r) => r[2]).map((r) => [r[0], r[2]]), [['Peer asked', '203.0.113.9']], 'only the peer row has text to copy');
+  assert.deepEqual(rows.map((r) => r[0]), ['Peer asked', 'Announced by', 'Also announced by', 'In the prefix', 'Registered as', 'Registered to', 'Range', 'Registry', 'Status']);
+  assert.ok(X.source('relaynet').explain(node.ext.relaynet).includes('not part of the blockchain') && X.source('relaynet').explain(node.ext.relaynet).includes('who runs the range, not who used it'));
+  assert.ok(X.source('relaynet').explain({ found: false }).includes('no routing or registry record'));
+});
+
+test('peerOf gives the peer a service named, and the report rows carry the network of exactly that peer', () => {
+  const t = secs('2026-03-04T10:24:49Z');
+  const withNet = (relay) => ({ type: 'tx', txid: BC_TX, time: t, ext: { blockcypher: X.toBlockcypherExt(bcReply(), 1700000000), relaynet: X.toRipeExt(rRoute(), rWhoisRipe(), relay, 1700000001, '', true) } });
+  assert.equal(X.peerOf(withNet('203.0.113.9')), '203.0.113.9:8333');
+  assert.equal(X.peerOf({ type: 'tx', ext: { relaynet: X.toRipeExt(rRoute(), rWhoisRipe(), '203.0.113.9', 1, '', true) } }), '', 'the network of a peer is not a peer');
+  [null, undefined, { type: 'addr', ext: {} }, { type: 'tx' }, { type: 'tx', ext: { blockcypher: { relay: '' } } }].forEach((n) => assert.equal(X.peerOf(n), ''));
+  const row = (n) => X.timeRows([n])[0];
+  assert.equal(row(withNet('203.0.113.9')).network, LABEL + ', 203.0.113.0/24, registered as EXAMPLE-NET (NL)');
+  assert.equal(row(withNet('198.51.100.7')).network, '', 'the network was looked up for another peer than the one now recorded: it is not shown beside this one');
+  assert.equal(row({ type: 'tx', txid: BC_TX, time: t, ext: { blockcypher: X.toBlockcypherExt(bcReply(), 1700000000) } }).network, '', 'no look-up, no network');
+  assert.equal(X.timeRows([withNet('203.0.113.9')]).length, 1, 'one row: the network is not a second first-seen source');
+});
+
+test('networkSummary counts the networks of the peers looked up, networkShare says how many share one, and both say nothing for what was not found', () => {
+  const mk = (n, asn, holder, found) => ({ type: 'tx', txid: String(n).repeat(64).slice(0, 64), ext: { relaynet: X.toRipeExt(found === false ? rRoute({ announced: false, asns: [] }) : rRoute({ asns: [{ asn, holder }] }), found === false ? { data: { authorities: ['ripe'], records: [] } } : rWhoisRipe(), '203.0.113.' + n, 1, '', true) } });
+  const a = mk(1, 64496, 'Example Hosting Ltd'), b = mk(2, 64496, 'Example Hosting Ltd'), c = mk(3, 64497, 'Other Net'), none = mk(4, 0, '', false);
+  const nodes = [a, b, c, none, { type: 'tx', ext: {} }, { type: 'addr' }, null];
+  const s = X.networkSummary(nodes);
+  assert.equal(s.looked, 3, 'an answer that found nothing is not counted');
+  assert.deepEqual(s.rows.map((r) => [r.key, r.count]), [['AS64496', 2], ['AS64497', 1]], 'the most common first');
+  assert.deepEqual(X.networkShare(nodes, a), { same: 2, of: 3, name: 'AS64496 Example Hosting Ltd' });
+  assert.deepEqual(X.networkShare(nodes, c), { same: 1, of: 3, name: 'AS64497 Other Net' });
+  assert.equal(X.networkShare(nodes, none), null); assert.equal(X.networkShare(nodes, { type: 'tx', ext: {} }), null); assert.equal(X.networkShare(nodes, null), null);
+  assert.equal(X.networkSummaryText(s, 5), 'AS64496 Example Hosting Ltd \u00d72, AS64497 Other Net \u00d71');
+  assert.equal(X.networkSummaryText(s, 1), 'AS64496 Example Hosting Ltd \u00d72, and 1 more');
+  assert.deepEqual(X.networkSummary([]), { looked: 0, rows: [] });
+});
+
+test('lookupMany with the source for a peer: asks only after a yes, takes the peer from the transaction on screen, and a transaction with no peer is an answer that does not stop the run', async () => {
+  const A = 'aa'.repeat(32), B = 'bb'.repeat(32);
+  const nodes = { [A]: { type: 'tx', txid: A, ext: { blockcypher: X.toBlockcypherExt(bcReply(), 1700000000) } }, [B]: { type: 'tx', txid: B, ext: {} } };
+  const f = rFetch();
+  const ctx = { fetch: f, node: (id) => nodes[id] || null };
+  const no = await X.lookupMany('relaynet', [A], { ctx, confirm: () => false });
+  assert.deepEqual([no.stopped, f.calls.length], ['declined', 0], 'nothing is sent without a yes');
+  let said = null;
+  const r = await X.lookupMany('relaynet', [B, A], { ctx, confirm: (d, ids) => { said = [d.name, ids.length]; return true; }, sleep: () => Promise.resolve() });
+  assert.deepEqual(said, ['RIPE NCC (RIPEstat)', 2]);
+  assert.equal(r.stopped, null, 'a transaction with no peer does not stop the others');
+  assert.deepEqual(r.results.map((x) => [x.address === B ? 'B' : 'A', x.found, x.error && x.error.kind]), [['B', false, 'nopeer'], ['A', true, null]]);
+  assert.equal(f.calls.length, 2, 'two requests, for the one peer');
+  assert.ok(f.calls.every((c) => !c.url.includes(A) && !c.url.includes('8333')), 'neither the transaction id nor the port is sent');
 });

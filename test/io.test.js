@@ -571,6 +571,26 @@ test('JSON keeps what an outside service said about a transaction, drops it from
   assert.ok(!row[col].includes('203.0.113.9'), 'the peer is an IP address: it is in the JSON file, not in a CSV that gets passed around');
 });
 
+test('JSON keeps the network that was looked up for a peer, cleans it on the way in, keeps it off a wallet, and the CSV says nothing of it', () => {
+  const X = require('../public/js/hopline-external.js');
+  const { g, t } = sample(), txn = g.node(ID.tx(t.txid)), wal = g.node(ID.addr(t.vout[0].scriptpubkey_address));
+  const route = { status: 'ok', data: { announced: true, asns: [{ asn: 64496, holder: 'EXAMPLE-AS Example Hosting Ltd' }], resource: '203.0.113.0/24' } };
+  const whois = { status: 'ok', data: { authorities: ['ripe'], records: [[{ key: 'netname', value: 'EXAMPLE-NET' }, { key: 'country', value: 'NL' }]] } };
+  txn.ext = { blockcypher: X.toBlockcypherExt({ hash: t.txid, block_height: 1, confirmed: '2026-03-04T10:24:49Z', received: '2026-03-04T10:21:32.652Z', relayed_by: '203.0.113.9:8333' }, 1700000000),
+              relaynet: X.toRipeExt(route, whois, '203.0.113.9:8333', 1700000001, X.ripestatUrl('prefix-overview', '203.0.113.9'), true) };
+  const text = IO.toJson(g, { now: 0 }), back = IO.fromJson(text);
+  assert.deepEqual(back.graph.node(ID.tx(t.txid)).ext, txn.ext, 'both come back as they were');
+  const d = JSON.parse(text);
+  d.nodes.forEach((n) => { if (n.id === wal.id) n.ext = { relaynet: txn.ext.relaynet }; });
+  assert.equal(IO.fromJson(JSON.stringify(d)).graph.node(wal.id).ext, undefined, 'the network of a peer is not kept on a wallet');
+  d.nodes.forEach((n) => { if (n.id === txn.id) { n.ext.relaynet.relay = '<img src=x onerror=alert(1)>'; n.ext.relaynet.asName = 'x'.repeat(900); n.ext.relaynet.url = 'javascript:alert(1)'; n.ext.relaynet.registry = 'evil'; } });
+  const hostile = IO.fromJson(JSON.stringify(d)).graph.node(txn.id).ext.relaynet;
+  assert.deepEqual([hostile.relay, hostile.asName.length, 'url' in hostile, hostile.registry], ['', 160, false, ''], 'a file cannot put anything but an address, short text and a known registry there');
+  const rows = parseCsv(IO.toCsv(g, 'nodes')), col = rows[0].indexOf('ext_lookups'), row = rows.find((r) => r[rows[0].indexOf('id')] === ID.tx(t.txid));
+  assert.match(row[col], /^BlockCypher: first seen /);
+  assert.ok(!row[col].includes('RIPE') && !row[col].includes('64496') && !row[col].includes('EXAMPLE') && !row[col].includes('203.0.113'), 'the network is about the peer: it is in the JSON file, not in a CSV that gets passed around');
+});
+
 test('JSON keeps the facts of a time window on a transaction and never the reading of them', () => {
   const TW = require('../public/js/hopline-timewindow.js');
   const { g, t } = sample(), txn = g.node(ID.tx(t.txid)), wal = g.node(ID.addr(t.vout[0].scriptpubkey_address));

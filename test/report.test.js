@@ -296,6 +296,19 @@ test('report: two services for the same transaction are two rows, each with its 
   assert.ok(!without.includes('203.0.113.9') && without.includes('may still name its peer') && without.split('class="url"').length - 1 === 2, 'the peers left out, the addresses still there');
 });
 
+test('report: the network of a peer is shown under the peer and only when the peers are, and it is said to be today\'s answer', () => {
+  const row = { txid: tid(1), time: 1650000000, source: 'blockcypher', sourceName: 'BlockCypher', found: true, seen: true, received: 1649999000.5, confirmed: 1650000000, relay: '203.0.113.9:8333', height: 700001, at: 1700000000,
+                url: 'https://api.blockcypher.com/v1/btc/main/txs/' + tid(1) + '?limit=1', network: 'AS64496 EXAMPLE-AS Example <b>Hosting</b> Ltd, 203.0.113.0/24, registered as EXAMPLE-NET (NL)' };
+  const render = (over) => { const m = modelOf(sample(), over); return RP.render(m, RP.evidenceText(m.evidence), 'a'.repeat(64)); };
+  const html = render({ timeEvidence: [row], timeRelay: true });
+  assert.ok(html.includes('203.0.113.9:8333</code><br><span class="hint">AS64496 EXAMPLE-AS Example &lt;b&gt;Hosting&lt;/b&gt; Ltd, 203.0.113.0/24, registered as EXAMPLE-NET (NL)</span>'), 'under the peer, as inert text');
+  assert.ok(html.includes('what RIPE NCC\'s RIPEstat said on the day it was asked') && html.includes('not necessarily the one when the transaction was sent'), 'the words that say how far to trust it');
+  const plain = render({ timeEvidence: [Object.assign({}, row, { network: '' })], timeRelay: true });
+  assert.ok(!plain.includes('RIPEstat') && !plain.includes('<br><span class="hint">'), 'no network looked up: no line and no sentence about it');
+  const without = render({ timeEvidence: [Object.assign({}, row, { relay: '', network: '' })], timeRelay: false, timePeersLeft: true });
+  assert.ok(!without.includes('AS64496') && !without.includes('RIPEstat') && !without.includes('203.0.113.9'), 'with the peers left out nothing about the peer or its network is in the table');
+});
+
 test('report: the address that was asked is shown with each lookup as text, never as a link, and the peers left out are said to be in the reply there', () => {
   const rows = [
     { txid: tid(1), time: 1650000000, source: 'blockcypher', sourceName: 'BlockCypher', found: true, seen: true, received: 1649999000.5, confirmed: 1650000000, relay: '203.0.113.9:8333', height: 700001, at: 1700000000,

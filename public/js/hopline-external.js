@@ -8,6 +8,8 @@
  *   third    true (the default) when the address leaves this computer: lookupMany then refuses to run unless the caller's confirm() says yes, every time it is called.
  *   kind     'addr' (the default: lookup takes a wallet's address, the result is kept on the wallet) or 'tx' (it takes a transaction id and the result is kept on the transaction).
  *   paceMs   milliseconds to wait between two requests of one run (a source with a low request limit sets it).
+ *   peer     true for a source (kind 'tx') that is about the peer a transaction was relayed by, not about the transaction: it is asked about the peer's address, which is what leaves this computer, it has
+ *            its own card in the details (not the time evidence), and what it says is treated like the peer itself: out of the CSV exports (`entries`) and, unless asked for, out of the report.
  *   ask      what the buttons say (kind 'tx'): { button, again, tip }; kinds: { good, none } the words for the two kinds of answer; useful(ext) tells which kind it was; manyId the id of the button
  *            for several selected transactions; host the address a request goes to (named in the question); report 'firstseen' puts its answers in the report's table of first-seen times.
  *   fields(ext) rows are [label, value] or [label, value, text to copy]: a row with a third value gets a copy button beside it.
@@ -269,7 +271,7 @@
       }).then(function (v) { if (timer) clearTimeout(timer); return v; }, function (e) { if (timer) clearTimeout(timer); throw e; });
   }
 
-  /** The look-ups of transaction sources kept on these vertices, one row each, for the report: { txid, time, source, sourceName, found, seen, received, confirmed, relay, height, url, at }. */
+  /** The look-ups of transaction sources kept on these vertices, one row each, for the report: { txid, time, source, sourceName, found, seen, received, confirmed, relay, height, url, at, network (the network of its peer, when that was looked up) }. */
   function timeRows(nodes) {
     var out = [];
     (nodes || []).forEach(function (n) {
@@ -279,7 +281,7 @@
         var a = n.ext[id];
         out.push({ txid: n.txid, time: typeof n.time === 'number' ? n.time : null, source: id, sourceName: d.name, found: a.found === true, seen: a.seen === true, received: typeof a.received === 'number' ? a.received : null,
                    confirmed: typeof a.confirmed === 'number' ? a.confirmed : null, relay: typeof a.relay === 'string' ? a.relay : '', height: typeof a.height === 'number' ? a.height : null,
-                   url: cleanUrl(a.url) || (typeof d.url === 'function' ? d.url(n.txid) : ''), at: typeof a.at === 'number' ? a.at : 0 });
+                   url: cleanUrl(a.url) || (typeof d.url === 'function' ? d.url(n.txid) : ''), at: typeof a.at === 'number' ? a.at : 0, network: typeof a.relay === 'string' && a.relay ? networkFor(n, a.relay) : '' });
       });
     });
     return out;
@@ -365,6 +367,186 @@
     return best;
   }
 
+  // ---- RIPEstat: whose network a peer is on ------------------------------------------------------------------------------
+  // A service that watched a transaction arrive (BlockCypher) can name the first peer that passed it on: an IP address. Who runs the network behind an address is public registry data, and
+  // RIPE NCC's RIPEstat answers it from a web page: one request for the routing (which network announces the address) and one for the registry (who the registry lists for the range).
+  // Only the peer's address is sent, never the transaction id. The answer is today's, kept as that service's claim and apart from the peer's own record; it is treated like the peer: out of
+  // links, the assistant, the CSV exports and, unless asked for, the report.
+  var RIPESTAT_BASE = 'https://stat.ripe.net/data';
+  var REGISTRIES = { ripe: 'RIPE NCC', arin: 'ARIN', apnic: 'APNIC', lacnic: 'LACNIC', afrinic: 'AFRINIC' };
+  var PEER_WHY = { onion: 'The peer is a Tor address: it has no network to look up.', 'private': 'The peer is a private address: it has no public network to look up.',
+                   none: 'No peer is recorded for this transaction. A first-seen look-up that names the peer (BlockCypher does) has to come first.' };
+
+  /** Whether a bare IPv6 address (no brackets, no port) is well formed: at most one "::", at most eight groups of one to four hex digits, and an IPv4 tail only at the end. */
+  function validIpv6(h) {
+    if (!/^[0-9a-f:.]+$/.test(h) || h.indexOf(':') < 0 || /:::/.test(h) || (h.match(/::/g) || []).length > 1) return false;
+    var tail = /:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(h), body = h;
+    if (tail) {                                                                            // an IPv4 tail stands for the last two groups
+      if (!tail[1].split('.').every(function (x) { return +x <= 255; })) return false;
+      body = h.slice(0, h.length - tail[1].length) + '0:0';
+    }
+    if (body.indexOf('.') >= 0) return false;
+    var halves = body.split('::'), groups;
+    if (halves.length === 2) {
+      groups = (halves[0] ? halves[0].split(':') : []).concat(halves[1] ? halves[1].split(':') : []);
+      if (groups.length > 7) return false;                                                 // "::" stands for at least one group
+    } else {
+      groups = body.split(':');
+      if (groups.length !== 8) return false;
+    }
+    return groups.every(function (g) { return /^[0-9a-f]{1,4}$/.test(g); });
+  }
+  /**
+   * What can be looked up for a peer, as the peer text a service gave ("203.0.113.9:8333", "[2001:db8::1]:8333", an onion address): { host } for a public IPv4 or IPv6 address, or { why } with
+   * 'onion' (a Tor address has no network), 'private' (an address that is not routed on the internet) or 'none' (nothing, or not an address).
+   */
+  function lookupablePeer(relay) {
+    var host = relayHost(relay).toLowerCase();
+    if (!host) return { host: '', why: 'none' };
+    if (/\.onion$/.test(host)) return { host: '', why: 'onion' };
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (m) {
+      var o = m.slice(1).map(Number); if (o.some(function (x) { return x > 255; })) return { host: '', why: 'none' };
+      var a = o[0], b = o[1];
+      if (a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return { host: '', why: 'private' };
+      return { host: host };
+    }
+    if (!validIpv6(host)) return { host: '', why: 'none' };
+    var mapped = /^(?:0:0:0:0:0:|::)ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(host);
+    if (mapped) return lookupablePeer(mapped[1]);
+    if (host === '::' || host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || /^ff/.test(host)) return { host: '', why: 'private' };
+    return { host: host };
+  }
+  function intIn(v, lo, hi) { var n = typeof v === 'string' && /^\d{1,10}$/.test(v) ? Number(v) : v; return typeof n === 'number' && isFinite(n) && Math.floor(n) === n && n >= lo && n <= hi ? n : null; }
+
+  /** Read a RIPEstat prefix-overview reply: { announced, prefix, asns: [{ asn, holder }] }, at most five networks. */
+  function parseRipePrefix(json) {
+    var o = isObj(json) && isObj(json.data) ? json.data : {};
+    var asns = (Array.isArray(o.asns) ? o.asns : []).filter(isObj).slice(0, 5).map(function (a) { return { asn: intIn(a.asn, 1, 4294967295), holder: text(a.holder, 160) }; }).filter(function (a) { return a.asn !== null; });
+    var prefix = text(o.resource, 60);
+    return { announced: o.announced === true && asns.length > 0, prefix: /^[0-9a-fA-F:.]+\/\d{1,3}$/.test(prefix) ? prefix : '', asns: asns };
+  }
+  /**
+   * Read a RIPEstat whois reply (the registry record of the range): { registry, range, netName, org, country, status }. Only these are read: the records also carry contact names, e-mail
+   * addresses and telephone numbers, which are neither needed nor kept. The registries name the same things differently (inetnum, NetRange; netname, NetName), so keys are read in lower case.
+   */
+  function parseRipeWhois(json) {
+    var o = isObj(json) && isObj(json.data) ? json.data : {};
+    var auth = Array.isArray(o.authorities) && typeof o.authorities[0] === 'string' ? o.authorities[0].toLowerCase() : '';
+    var out = { registry: REGISTRIES[auth] ? auth : '', range: '', netName: '', org: '', country: '', status: '' };
+    var wanted = { range: ['inetnum', 'inet6num', 'cidr', 'netrange'], netName: ['netname'], org: ['orgname', 'organization', 'owner', 'descr'], country: ['country'], status: ['status', 'nettype'] };
+    (Array.isArray(o.records) ? o.records : []).slice(0, 8).forEach(function (rec) {
+      if (!Array.isArray(rec)) return;
+      var kv = {};
+      rec.forEach(function (x) { if (isObj(x) && typeof x.key === 'string') { var k = x.key.toLowerCase(), v = text(x.value, 120); if (v && !(k in kv)) kv[k] = v; } });
+      Object.keys(wanted).forEach(function (f) { if (out[f]) return; for (var i = 0; i < wanted[f].length; i++) if (kv[wanted[f][i]]) { out[f] = kv[wanted[f][i]]; return; } });
+    });
+    return out;
+  }
+  /** What is kept on a transaction: the network and the registry record of its peer, when it was asked, the address asked and (capped) what was read. `registryRead` is false when the registry reply could not be had. */
+  function toRipeExt(routeJson, registryJson, relay, at, url, registryRead) {
+    var p = parseRipePrefix(routeJson), w = registryRead === false ? parseRipeWhois({}) : parseRipeWhois(registryJson), top = p.asns[0] || null, raw = '';
+    try { raw = JSON.stringify({ routing: { announced: p.announced, prefix: p.prefix, asns: p.asns }, registry: w }); } catch (e) { raw = ''; }
+    if (raw.length > RAW_LIMIT) raw = raw.slice(0, RAW_LIMIT) + '…';
+    var ext = { found: p.announced || !!(w.netName || w.range), announced: p.announced, relay: relayHost(relay), prefix: p.prefix, asn: top ? top.asn : null, asName: top ? top.holder : '',
+                otherAsns: p.asns.slice(1), registry: w.registry, range: w.range, netName: w.netName, org: w.org, country: w.country, status: w.status, registryRead: registryRead !== false,
+                at: typeof at === 'number' ? at : Math.floor(Date.now() / 1000), raw: raw };
+    if (cleanUrl(url)) ext.url = url;
+    return ext;
+  }
+  /** Validate the RIPEstat entry of an `ext` read from a file: only what is known, as text, with the peer as an address and nothing else. */
+  function cleanRipe(a) {
+    if (!isObj(a)) return null;
+    var out = { found: a.found === true, announced: a.announced === true, relay: relayHost(a.relay), prefix: /^[0-9a-fA-F:.]+\/\d{1,3}$/.test(text(a.prefix, 60)) ? text(a.prefix, 60) : '', asn: intIn(a.asn, 1, 4294967295), asName: text(a.asName, 160),
+                otherAsns: (Array.isArray(a.otherAsns) ? a.otherAsns : []).filter(isObj).slice(0, 4).map(function (x) { return { asn: intIn(x.asn, 1, 4294967295), holder: text(x.holder, 160) }; }).filter(function (x) { return x.asn !== null; }),
+                registry: REGISTRIES[a.registry] ? a.registry : '', range: text(a.range, 120), netName: text(a.netName, 120), org: text(a.org, 120), country: text(a.country, 40), status: text(a.status, 120), registryRead: a.registryRead !== false,
+                at: typeof a.at === 'number' && isFinite(a.at) ? Math.floor(a.at) : 0, raw: typeof a.raw === 'string' ? a.raw.slice(0, RAW_LIMIT + 1) : '' };
+    if (cleanUrl(a.url)) out.url = a.url;
+    return out;
+  }
+
+  /** One GET that answers JSON: no cookies, no referrer, a time limit. Resolves the parsed reply; rejects with an Error whose .kind is 'rate' | 'upstream' | 'timeout' | 'network' | 'bad'. */
+  function getJson(fetchFn, url, who, timeoutMs) {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, timer = null, timedOut = false;
+    if (ctl) timer = setTimeout(function () { timedOut = true; ctl.abort(); }, timeoutMs || 25000);
+    return fetchFn(url, { headers: { 'Accept': 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl ? ctl.signal : undefined })
+      .then(function (res) {
+        return res.text().then(function (body) {
+          var json = null; try { json = JSON.parse(body); } catch (e) { json = null; }
+          if (res.status === 429) throw fail('rate', who + '\'s request limit was reached. Wait a while and ask again.', 429);
+          if (!res.ok) throw fail('upstream', who + ' answered HTTP ' + res.status + '.', res.status);
+          if (json === null || !isObj(json)) throw fail('bad', who + ' answered with something that is not JSON.', res.status);
+          return json;
+        });
+      }, function (e) {
+        if (timedOut) throw fail('timeout', who + ' did not answer in time.');
+        throw fail('network', 'Could not reach ' + who + ' (' + (e && e.message ? e.message : e) + ').');
+      }).then(function (v) { if (timer) clearTimeout(timer); return v; }, function (e) { if (timer) clearTimeout(timer); throw e; });
+  }
+  /** The address asked for one data call about one peer address: base + /<call>/data.json?resource=<address>. */
+  function ripestatUrl(call, host, base) { return String(base || RIPESTAT_BASE).replace(/\/+$/, '') + '/' + call + '/data.json?resource=' + encodeURIComponent(host); }
+
+  /**
+   * Ask RIPEstat whose network a peer is on. opts: { fetch, relay (the peer as a service gave it), base, timeoutMs }. Resolves { found, ext }; rejects with .kind 'nopeer' (nothing to look up: no peer, a Tor
+   * address or a private one; nothing is sent), or as getJson does. The routing is the answer; when the registry record cannot be read after the routing was, the answer is kept without it.
+   */
+  function lookupRipe(opts) {
+    var peer = lookupablePeer(opts.relay);
+    if (!peer.host) return Promise.reject(fail('nopeer', PEER_WHY[peer.why] || PEER_WHY.none));
+    var url = ripestatUrl('prefix-overview', peer.host, opts.base);
+    return getJson(opts.fetch, url, 'RIPE NCC', opts.timeoutMs).then(function (route) {
+      if (route.status !== undefined && route.status !== 'ok') throw fail('upstream', 'RIPE NCC answered with an error.');
+      return getJson(opts.fetch, ripestatUrl('whois', peer.host, opts.base), 'RIPE NCC', opts.timeoutMs).then(function (reg) { return { route: route, reg: reg, read: true }; }, function () { return { route: route, reg: {}, read: false }; });
+    }).then(function (r) { var ext = toRipeExt(r.route, r.reg, peer.host, undefined, url, r.read); return { found: ext.found, ext: ext }; });
+  }
+
+  /** The peer that the results kept on a transaction name: the first `relay` of a source that is not itself about a peer's network, or ''. */
+  function peerOf(node) {
+    if (!node || node.type !== 'tx' || !isObj(node.ext)) return '';
+    var ids = Object.keys(node.ext);
+    for (var i = 0; i < ids.length; i++) { var d = REG.get(ids[i]), a = node.ext[ids[i]]; if (d && !d.peer && isObj(a) && typeof a.relay === 'string' && a.relay) return a.relay; }
+    return '';
+  }
+  /** One line for a network: "AS64500 Example Hosting Ltd", or the registered name when nothing announces the address, or ''. Never the address itself. */
+  function networkLabel(a) {
+    if (!isObj(a)) return '';
+    if (a.asn != null) return 'AS' + a.asn + (a.asName ? ' ' + a.asName : '');
+    return a.netName ? 'registered as ' + a.netName + (a.country ? ' (' + a.country + ')' : '') + ', not announced' : '';
+  }
+  var PEER_SOURCE = 'relaynet';
+  /** The network found for the peer of a transaction as one line (for the report), when its peer is the one that was asked: "AS64500 Example Hosting Ltd, 203.0.113.0/24, registered as EXAMPLE-NET (NL)", or ''. */
+  function networkFor(node, relay) {
+    var a = node && isObj(node.ext) ? node.ext[PEER_SOURCE] : null;
+    if (!isObj(a) || a.found !== true || !relay || relayHost(a.relay) !== relayHost(relay)) return '';
+    var reg = a.netName && a.asn != null ? 'registered as ' + a.netName + (a.country ? ' (' + a.country + ')' : '') : '';
+    return [networkLabel(a), a.prefix, reg].filter(Boolean).join(', ');
+  }
+  /**
+   * Which networks the peers of these transactions are on, from the look-ups kept on them: { looked, rows: [{ key, asn, name, count }] } with the most common first. Only an answer that found a network counts. */
+  function networkSummary(nodes) {
+    var by = new Map(), looked = 0;
+    (nodes || []).forEach(function (n) {
+      var a = n && n.type === 'tx' && isObj(n.ext) ? n.ext[PEER_SOURCE] : null;
+      if (!isObj(a) || a.found !== true) return;
+      var label = networkLabel(a); if (!label) return;
+      var key = a.asn != null ? 'AS' + a.asn : 'reg:' + a.netName; looked++;
+      var r = by.get(key); if (!r) by.set(key, r = { key: key, asn: a.asn, name: label, count: 0 }); r.count++;
+    });
+    return { looked: looked, rows: Array.from(by.values()).sort(function (x, y) { return y.count - x.count || (x.key < y.key ? -1 : 1); }) };
+  }
+  /** For one transaction: how many of the peers looked up on the canvas are on the same network as its peer: { same, of, name }, or null when its peer has no network answer. */
+  function networkShare(nodes, node) {
+    var a = node && isObj(node.ext) ? node.ext[PEER_SOURCE] : null;
+    if (!isObj(a) || a.found !== true || !networkLabel(a)) return null;
+    var s = networkSummary(nodes), key = a.asn != null ? 'AS' + a.asn : 'reg:' + a.netName, row = s.rows.filter(function (r) { return r.key === key; })[0];
+    return { same: row ? row.count : 0, of: s.looked, name: networkLabel(a) };
+  }
+  /** The most common networks as one line: "AS64500 Example Hosting Ltd x3, AS64501 Other Net x1", at most `max` of them, with "and N more" after. */
+  function networkSummaryText(summary, max) {
+    var rows = (summary && summary.rows) || [], cut = rows.slice(0, max || 5);
+    return cut.map(function (r) { return r.name + ' ×' + r.count; }).join(', ') + (rows.length > cut.length ? ', and ' + (rows.length - cut.length) + ' more' : '');
+  }
+
   // ---- the registry: one contract for every source -------------------------------------------------------------------
   var REG = new Map();
   /** Add a source. A source without `clean` or `describe` cannot be stored or shown, so it is refused. */
@@ -380,10 +562,10 @@
   }
   function unregister(id) { REG.delete(id); delete SOURCES[id]; }
   function source(id) { return REG.get(id) || null; }
-  /** The registered sources, in the order they were added: [{ id, name, short, third }]. Those for wallets, unless `kind` is 'tx' (those for transactions) or 'all'. */
+  /** The registered sources, in the order they were added: [{ id, name, short, third }] (and `peer: true` for a source about a peer). Those for wallets, unless `kind` is 'tx' (those for transactions) or 'all'. */
   function list(kind) {
     kind = kind || 'addr';
-    return Array.from(REG.values()).filter(function (d) { return kind === 'all' || d.kind === kind; }).map(function (d) { return { id: d.id, name: d.name, short: d.short, third: d.third !== false }; });
+    return Array.from(REG.values()).filter(function (d) { return kind === 'all' || d.kind === kind; }).map(function (d) { var o = { id: d.id, name: d.name, short: d.short, third: d.third !== false }; if (d.peer === true) o.peer = true; return o; });
   }
   /** What a stored result says, the same for every source: { source, sourceName, found, label, category, tags[], note, suggest, at }, or null for an unknown source. */
   function describe(id, ext) {
@@ -400,7 +582,7 @@
     var out = []; if (!node || !isObj(node.ext)) return out;
     var isTx = node.type === 'tx';
     REG.forEach(function (d, id) {
-      if ((d.kind === 'tx') !== isTx || !isObj(node.ext[id])) return;
+      if ((d.kind === 'tx') !== isTx || d.peer === true || !isObj(node.ext[id])) return;                   // what a source says about a peer stays out of these one-line texts, as the peer does
       var c = describe(id, node.ext[id]); if (!c) return;
       if (isTx) c.txid = node.txid || ''; else c.address = node.address || '';
       c.none = d.none || 'no entry'; out.push(c);
@@ -516,6 +698,35 @@
     fields: function (a) { return TW.rows(a); }
   });
 
+  register({
+    id: PEER_SOURCE, name: 'RIPE NCC (RIPEstat)', short: 'RIPEstat', kind: 'tx', peer: true, third: true, paceMs: 500, none: 'no network record', host: 'stat.ripe.net', manyId: 'btnAskNetworks',
+    ask: { button: 'Look up whose network the peer is on', again: 'Look up the network again',
+           tip: 'Sends the peer\'s IP address (not the transaction id) to RIPE NCC (stat.ripe.net), which then knows you are looking at it. It answers which network announces the address and who the registry lists for the range.',
+           many: 'Look up the networks of %s', manyTip: 'Sends the peers\' IP addresses (not the transaction ids) to RIPE NCC, slowly, and stops when its request limit is reached' },
+    label: 'Network of the peer', intro: 'A service that saw a transaction arrive can name the first peer that passed it on. RIPE NCC can say whose network that address is on.',
+    kinds: { good: 'with a network', none: 'with no network record' }, useful: function (a) { return a.found === true; },
+    ready: function () { return ''; },
+    lookup: function (txid, ctx) { var n = ctx.node ? ctx.node(txid) : null; return lookupRipe({ fetch: ctx.fetch, relay: peerOf(n), base: ctx.ripestat }); },
+    clean: cleanRipe,
+    describe: function (a) {
+      return { found: a.found === true, label: a.found ? networkLabel(a) || 'a registry record' : 'no network record', category: 'Network of the peer', tags: [], suggest: '', at: a.at, note: '' };
+    },
+    headline: function (a) { return a.found ? networkLabel(a) || 'a registry record' : 'no record for this address'; },
+    explain: function (a) {
+      if (a.found !== true) return 'RIPE NCC has no routing or registry record for this address.';
+      return 'This is what RIPE NCC\'s RIPEstat says today: the network that announces the peer\'s address, and who the registry lists for the range. It is not part of the blockchain, and it may not be who ran the range when the transaction was sent. '
+        + 'The peer is the first node that passed the transaction on, not necessarily the sender, and a hosting company\'s range says who runs the range, not who used it. A company that leases a range to others is the one the registry lists; the network that announces it is the one that carries the traffic.'
+        + (a.registryRead === false ? ' The registry record could not be read.' : '');
+    },
+    fields: function (a) {
+      var others = (a.otherAsns || []).map(function (x) { return 'AS' + x.asn + (x.holder ? ' ' + x.holder : ''); }).join(', ');
+      return [['Peer asked', a.relay, a.relay], ['Announced by', a.asn != null ? 'AS' + a.asn + (a.asName ? ' ' + a.asName : '') : a.found ? 'nobody: not announced in routing' : ''], ['Also announced by', others], ['In the prefix', a.prefix],
+              ['Registered as', [a.netName, a.country].filter(Boolean).join(' \u00b7 ')], ['Registered to', a.org], ['Range', a.range], ['Registry', REGISTRIES[a.registry] || ''], ['Status', a.status]];
+    }
+  });
+
   return { parseBlockcypher: parseBlockcypher, lookupBlockcypher: lookupBlockcypher, toBlockcypherExt: toBlockcypherExt, blockcypherUrl: blockcypherUrl, parseBlockchaincom: parseBlockchaincom, lookupBlockchaincom: lookupBlockchaincom, toBlockchaincomExt: toBlockchaincomExt, blockchaincomUrl: blockchaincomUrl, firstSeen: firstSeen, timeRows: timeRows, utcText: utcText, gapText: gapText, relayText: relayText, relayHost: relayHost, BLOCKCYPHER_BASE: BLOCKCYPHER_BASE,
+           lookupablePeer: lookupablePeer, parseRipePrefix: parseRipePrefix, parseRipeWhois: parseRipeWhois, toRipeExt: toRipeExt, lookupRipe: lookupRipe, ripestatUrl: ripestatUrl, peerOf: peerOf, networkLabel: networkLabel, networkFor: networkFor,
+           networkSummary: networkSummary, networkShare: networkShare, networkSummaryText: networkSummaryText, RIPESTAT_BASE: RIPESTAT_BASE, PEER_SOURCE: PEER_SOURCE,
            relayUrl: relayUrl, SOURCES: SOURCES, register: register, unregister: unregister, source: source, list: list, describe: describe, entries: entries, lookupMany: lookupMany, parseArkham: parseArkham, tagFor: tagFor, toExt: toExt, cleanExt: cleanExt, lookupArkham: lookupArkham, proxyHealth: proxyHealth, arkhamUrl: arkhamUrl, ARKHAM_EXPLORER: ARKHAM_EXPLORER, RAW_LIMIT: RAW_LIMIT };
 }));
