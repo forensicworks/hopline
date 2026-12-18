@@ -8,6 +8,7 @@
 
   var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, balanceOf = M.balanceOf;
   var ID = M.ID, SH = HoplineShare, MF = HoplineManifest, TXT = HoplineText;
+  var PD = HoplinePeriods;                                                                   // the periods the analyst marked on the time line
   var KNOWN_BASE = window.HOPLINE_KNOWN || {};
   var KNOWN = Object.assign({}, KNOWN_BASE);              // the built-in list plus the label packs that are switched on, rebuilt in place by rebuildKnown()
   var SAMPLE = '0f58c9a7aee48bd72ffd929fd3ac80bf95db5be13a6493b2f954de9ae659710d';
@@ -53,7 +54,7 @@
     fiat: { currency: 'off', basis: 'each', show: 'both', ref: null }, books: {},
     rightTab: 'details', findTotal: 0, findForce: false, sideCollapsed: true, inspCollapsed: false, tbCollapsed: false, tbTxs: [], tbHover: null, tbGeom: null, edgeLabels: true, viaWallets: true, bundleEdges: true, hoverPreview: true,
     trace: emptyTrace(), vgroups: new Map(), vseq: 0, routeRef: null, routeFocus: null, openDir: 'next',
-    undoLoads: [], redoLoads: [], redoSig: '', expandRange: null, tbSuppress: false, analysis: { flags: true, change: true, clusters: true, kinds: { peel: true, consolidation: true, batch: true, coinjoin: true, round: true, swap: true, omni: true }, round: { minZeros: 4, minSats: 1000000 } }, assist: { endpoint: 'http://127.0.0.1:11434/v1', model: '', rows: 60, actions: false }, an: null, anSig: '', anGraph: null, packs: [], shipped: [], shippedChoices: {}, knownVersion: 0,
+    undoLoads: [], redoLoads: [], redoSig: '', expandRange: null, periods: [], tbSuppress: false, analysis: { flags: true, change: true, clusters: true, kinds: { peel: true, consolidation: true, batch: true, coinjoin: true, round: true, swap: true, omni: true }, round: { minZeros: 4, minSats: 1000000 } }, assist: { endpoint: 'http://127.0.0.1:11434/v1', model: '', rows: 60, actions: false }, an: null, anSig: '', anGraph: null, packs: [], shipped: [], shippedChoices: {}, knownVersion: 0,
     hidden: new Set(), hideUndo: [], hideRedo: [], arrange: DEFAULT_ARRANGE, boxMode: false,
     stepMode: 'ask', stepSize: 5, shareMax: SH.DEFAULT_LIMIT, autoBalance: true, autoHistory: true, autoUpdate: false, autoTag: true, tagSeen: new Set(), arrowsInRange: true, chooseSort: 'big', groupRows: true, groupBy: 'party', dustSats: 10000, walletView: { dir: 'all', sort: 'new', who: 'any', unspent: false, more: 40, open: new Set(), groupMore: {}, ticked: new Set(), tickFor: null },
     auto: { dir: 'next', hops: 3, follow: 'all', maxTx: 40, maxReq: 150, perTx: 6, minSats: 0, stopLabel: true, stopMix: true },
@@ -3674,6 +3675,7 @@
       box.appendChild(autoButtons(n));
       var hg = hugeNote(n.id, false); if (hg) box.appendChild(el('p', { 'class': 'hint warn' }, [el('b', { text: 'Large wallet. ' }), hg]));
       var cs = addrClusterSection(n); if (cs) box.appendChild(cs);
+      var ps = periodSection(n); if (ps) box.appendChild(ps);
       var rt2 = routeDetails(n); if (rt2) box.appendChild(rt2);
       connectedTxSections(n).forEach(function (s) { box.appendChild(s); });
       box.appendChild(externalCard(n));
@@ -5345,6 +5347,8 @@
     $('aiCheck').addEventListener('click', aiCheckNow);
     $('btnTextRead').addEventListener('click', textRead); $('btnTextClear').addEventListener('click', textClear);
     $('textSection').addEventListener('toggle', textRefresh);
+    $('btnPeriodAdd').addEventListener('click', addPeriod); $('expandChipMark').addEventListener('click', markFromRange);
+    ['periodLabel', 'periodFrom', 'periodTo'].forEach(function (id) { $(id).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addPeriod(); } }); });
     $('aiActions').addEventListener('change', function () { state.assist.actions = this.checked; savePrefs(); syncAssistUi(); aiActionsNow(true); });
     $('aiCopyAnswer').addEventListener('click', function () { var t = $('aiText').value; if (t.trim()) copy(t, 'the answer'); else toast('There is no answer to copy.', true); });
     $('aiEndpoint').addEventListener('input', function () { state.assist.endpoint = this.value.slice(0, 300); savePrefs(); aiModelOffer([]); syncAssistUi(); });
@@ -6342,6 +6346,73 @@
     refresh({ relayout: true }); scheduleSave();
   }
 
+  // ---- marked periods: a stretch of time the analyst names, drawn on the time line and counted against a wallet's deposits ----------------------------------------------
+  /** The Marked periods list under Controls, and the count in its title. */
+  function renderPeriods() {
+    var box = $('periodList'), out = $('periodCount'); if (!box) return;
+    box.textContent = ''; out.textContent = state.periods.length ? '(' + state.periods.length + ')' : '';
+    state.periods.forEach(function (p) {
+      box.appendChild(el('div', { 'class': 'rowcopy' }, [
+        el('p', { 'class': 'hint' }, [el('b', { text: p.label || 'Unnamed period' }), ' · ' + PD.formatTime(p.from) + ' to ' + PD.formatTime(p.to) + ' UTC']),
+        el('button', { type: 'button', 'class': 'icon-only', title: 'Remove this period', 'aria-label': 'Remove the period ' + (p.label || 'unnamed'), text: '×', onclick: function () { removePeriod(p.id); } })]));
+    });
+    drawHistogram(); showInspector(true);
+  }
+  function periodError(text) { var e = $('periodErr'); e.textContent = text || ''; e.hidden = !text; }
+  function addPeriod() {
+    var r = PD.add(state.periods, $('periodLabel').value, $('periodFrom').value, $('periodTo').value);
+    if (!r.ok) { periodError(r.error); return; }
+    periodError(''); state.periods = r.list; $('periodLabel').value = ''; $('periodFrom').value = ''; $('periodTo').value = '';
+    renderPeriods(); scheduleSave(); toast('Marked. It is on the time line, and a wallet\'s details count its deposits against it.');
+  }
+  function removePeriod(id) { state.periods = state.periods.filter(function (p) { return p.id !== id; }); renderPeriods(); scheduleSave(); }
+  /** The range drawn on the time line becomes the start and the end of a new period: only the name is left to type. */
+  function markFromRange() {
+    var r = state.expandRange; if (!r) return;
+    if (state.sideCollapsed && !$('sideTab').hidden) $('sideTab').click();
+    $('periodSection').open = true;
+    $('periodFrom').value = PD.formatTime(r.from); $('periodTo').value = PD.formatTime(Math.ceil(r.to / 60) * 60);
+    periodError(''); $('periodLabel').focus();
+  }
+  /** The transactions of one wallet in a graph, each with what it brought the wallet net: [{ time, net, loaded }]. A deposit is one that brought more than it took out, the same test the wallet's own list uses for its in arrow. */
+  function periodRows(g, id) {
+    var by = new Map(), rows = [];
+    g.edgesOf(id).forEach(function (e) {
+      var key = e.kind === 'out' && e.target === id ? 'recv' : e.kind === 'in' && e.source === id ? 'sent' : null;
+      if (!key) return;
+      var o = by.get(e.txid) || { recv: 0, sent: 0 }; o[key] += e.amount; by.set(e.txid, o);
+    });
+    by.forEach(function (o, txid) { var t = g.nodes.get(ID.tx(txid)); rows.push({ time: t && t.time != null ? t.time : null, net: o.recv - o.sent, loaded: !!t && t.loaded !== false }); });
+    return rows;
+  }
+  function depositsOf(rows) { return rows.filter(function (r) { return r.net > 0; }).map(function (r) { return { time: r.time, sats: r.net }; }); }
+  function periodBtc(x) { return S.fmtBtc(x) + ' BTC'; }
+  /** For the report: each marked period with, for the wallets that matter (those tagged THREAT or VICTIM and the ones the trace starts from; at most 10), what the period says about their deposits in this graph. */
+  function reportPeriods(sub, ids) {
+    if (!state.periods.length) return [];
+    var wallets = ids.filter(function (id) { var n = sub.nodes.get(id); return n && n.type === 'addr'; }).slice(0, 10);
+    return state.periods.map(function (p) {
+      return { label: p.label, from: p.from, to: p.to, wallets: wallets.map(function (id) {
+        var n = sub.nodes.get(id), rows = periodRows(sub, id);
+        return { address: n.address, tag: n.tag || '', loaded: rows.filter(function (r) { return r.loaded; }).length, text: PD.sentence(PD.stats(depositsOf(rows), p), p, { btc: periodBtc }) };
+      }) };
+    });
+  }
+  /** What a marked period says about a wallet: its deposits before, inside and after, among the transactions of the wallet that are loaded. Null with no period or nothing loaded. */
+  function periodSection(n) {
+    if (!state.periods.length) return null;
+    var rows = periodRows(state.graph, n.id); if (!rows.length) return null;
+    var deps = depositsOf(rows);
+    var box = el('div', { 'class': 'insp-section periods' }, [el('span', { 'class': 'lbl', text: 'Marked periods' })]);
+    state.periods.forEach(function (p) {
+      box.appendChild(el('p', { 'class': 'hint' }, [el('b', { text: (p.label || 'Unnamed period') + ' ' }), '(' + PD.formatTime(p.from) + ' to ' + PD.formatTime(p.to) + ' UTC): ' + PD.sentence(PD.stats(deps, p), p, { btc: periodBtc })]));
+    });
+    var unloaded = rows.filter(function (r) { return !r.loaded; }).length;
+    box.appendChild(el('p', { 'class': 'hint', text: 'Counts the ' + plural(rows.length, 'transaction') + ' of this wallet that ' + (rows.length === 1 ? 'is' : 'are') + ' in the graph' + (unloaded ? ' (' + unloaded + ' of them not loaded, so ' + (unloaded === 1 ? 'its' : 'their') + ' time is unknown and ' + (unloaded === 1 ? 'it is' : 'they are') + ' in none of the counts)' : '') + (n.txCount != null && rows.length < n.txCount ? ' (it has ' + fmtInt(n.txCount) + ' on chain, so the counts can grow)' : '')
+                                        + '. A deposit is a transaction that brought the wallet more than it took out. A period is your own mark: a deposit inside it says when the money came, not why.' }));
+    return box;
+  }
+
   // ---- time bar -------------------------------------------------------------------------------
   function timeOfSlider(v) { var b = state.tb; return Math.round(b.min + (Number(v) / 1000) * (b.max - b.min)); }
   function sliderOfTime(t) { var b = state.tb; return Math.round((t - b.min) / (b.max - b.min) * 1000); }
@@ -6491,6 +6562,12 @@
       ctx.fillStyle = inside ? '#aee7f8' : '#5a4a5a';
       var bh = Math.max(3, (c / max) * (barsH - 6)); ctx.fillRect(TB_PAD + i * bw, barsH - bh, Math.max(1, bw - 1), bh);
     });
+    (state.periods || []).forEach(function (p) {                                  // the periods the analyst marked: pale gold, dashed
+      if (p.to < b.min || p.from > b.max) return;
+      var px0 = timeX(Math.max(p.from, b.min), w), px1 = timeX(Math.min(p.to, b.max), w), pw = Math.max(2, px1 - px0);
+      ctx.fillStyle = 'rgba(233,211,106,0.12)'; ctx.fillRect(px0, 0, pw, barsH + 4);
+      ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = '#e9d36a'; ctx.lineWidth = 1; ctx.strokeRect(px0 + 0.5, 0.5, pw, barsH + 3); ctx.restore();
+    });
     var band = tbDrag && tbDrag.moved ? { from: timeFromX(Math.min(tbDrag.x0, tbDrag.x1), w), to: timeFromX(Math.max(tbDrag.x0, tbDrag.x1), w) } : state.expandRange;
     if (band) {                                                                   // the stretch of time the arrows reach (amber: the time bar's own window is the blue one)
       var bx0 = timeX(band.from, w), bx1 = timeX(band.to, w), bwid = Math.max(2, bx1 - bx0);
@@ -6511,6 +6588,12 @@
       drawBlockIcon(ctx, x, live);
       marks.push({ x: x, height: bl.height, ids: bl.ids });
     });
+    (state.periods || []).forEach(function (p) {                                  // and their names, inside the band
+      if (p.to < b.min || p.from > b.max || !p.label) return;
+      var px0 = timeX(Math.max(p.from, b.min), w), px1 = timeX(Math.min(p.to, b.max), w);
+      ctx.save(); ctx.beginPath(); ctx.rect(px0, 0, Math.max(2, px1 - px0), 16); ctx.clip();
+      ctx.font = '10px Calibri, Arial, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#e9d36a'; ctx.fillText(p.label, px0 + 3, 12); ctx.restore();
+    });
     if (state.tbHover) { ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(Math.round(state.tbHover.x) + 0.5, 0); ctx.lineTo(Math.round(state.tbHover.x) + 0.5, barsH + 6); ctx.stroke(); }
     state.tbGeom = { w: w, h: h, barsH: barsH, bins: bins, bw: bw, blocks: marks };
   }
@@ -6527,7 +6610,7 @@
     var at = b.min + Math.max(0, Math.min(1, (x - TB_PAD) / (g.w - 2 * TB_PAD))) * span;
     var blk = null, bd = 7;
     (g.blocks || []).forEach(function (k) { var d = Math.abs(k.x - x); if (d < bd) { blk = k; bd = d; } });
-    return { dots: dots, bin: bin, inBin: inBin, at: Math.round(at), block: blk };
+    return { dots: dots, bin: bin, inBin: inBin, at: Math.round(at), block: blk, periods: (state.periods || []).filter(function (p) { return at >= p.from && at <= p.to; }) };
   }
 
   function showTimeTip(e) {
@@ -6563,6 +6646,7 @@
         line('', 'Click to select ' + (hit.inBin.length === 1 ? 'it' : 'them'));
       }
     }
+    hit.periods.forEach(function (p) { line('Marked period', (p.label || 'unnamed') + ' · ' + PD.formatTime(p.from) + ' to ' + PD.formatTime(p.to) + ' UTC'); });
     tip.hidden = false;
     var w = tip.offsetWidth, h = tip.offsetHeight;
     tip.style.left = Math.max(4, Math.min(e.clientX + 14, window.innerWidth - w - 8)) + 'px';
@@ -6661,7 +6745,7 @@
   function syncDirUi() { $('arrowDir').checked = state.arrowDir; $('dirPalette').value = state.dirPalette; $('dirPalette').disabled = !state.arrowDir; }
 
   // ---- export / import ------------------------------------------------------------------------
-  function viewState() { return { sizeBy: state.sizeBy, trace: traceData(), vgroups: viewGroupData(), routeRef: state.routeRef, arrange: state.arrange, hidden: Array.from(state.hidden).filter(function (id) { return state.graph.nodes.has(id); }).slice(0, 5000), layout: state.layout, timeScale: state.timeScale, colorBy: state.colorBy, arrowDir: state.arrowDir, dirPalette: state.dirPalette, focus: state.focus, focusOn: state.focusOn, hops: state.hops, fiat: state.fiat, filter: state.filter, expandRange: state.expandRange, source: state.source === 'custom' ? 'clearnet' : state.source, name: state.wsName || undefined }; }
+  function viewState() { return { sizeBy: state.sizeBy, periods: state.periods, trace: traceData(), vgroups: viewGroupData(), routeRef: state.routeRef, arrange: state.arrange, hidden: Array.from(state.hidden).filter(function (id) { return state.graph.nodes.has(id); }).slice(0, 5000), layout: state.layout, timeScale: state.timeScale, colorBy: state.colorBy, arrowDir: state.arrowDir, dirPalette: state.dirPalette, focus: state.focus, focusOn: state.focusOn, hops: state.hops, fiat: state.fiat, filter: state.filter, expandRange: state.expandRange, source: state.source === 'custom' ? 'clearnet' : state.source, name: state.wsName || undefined }; }
 
   /** The workspace name, if one was given, in front of the name Hopline would give a file; it applies to everything this page saves. */
   function fileNamed(name) { return IO.fileName(state.wsName, name); }
@@ -6769,7 +6853,7 @@
     var an = analysis(), title = LB.cleanText($('reportTitle').value, 120) || 'Hopline investigation report', by = LB.cleanText($('reportBy').value, 80);
     var base = JSON.parse(IO.toJson(g, { only: vis, view: viewState(), source: sourceBase() }));
     var relayOn = !!($('reportRelay') && $('reportRelay').checked);
-    var money = null, zone = null, patterns = null, losses = null;                                           // computed over what is on screen: the graph of the report is built from its own data
+    var money = null, zone = null, patterns = null, losses = null, periodsRep = [];                          // computed over what is on screen: the graph of the report is built from its own data
     try {
       var sub = IO.fromJson(JSON.stringify(base)).graph, subAn = AN.analyse(sub, { service: function (a) { return routeHub(ID.addr(a)); } }), onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
       if (onScreen.length) {
@@ -6781,7 +6865,8 @@
       sub.nodes.forEach(function (n) { if (n.type !== 'addr') return; if (n.tag === 'VICTIM') victims.push(n.id); else if (n.tag === 'THREAT') threats.push(n.id); });
       onScreen.forEach(function (id) { if (/^addr:/.test(id) && threats.indexOf(id) < 0 && victims.indexOf(id) < 0) threats.push(id); });
       if (victims.length && threats.length) { var lr = HoplineLosses.find(sub, subAn, { victims: victims, threats: threats }); if (lr.paid.length || lr.returned.length) losses = reportLosses(lr); }
-    } catch (e) { money = zone = patterns = losses = null; }
+      periodsRep = reportPeriods(sub, threats.concat(victims));
+    } catch (e) { money = zone = patterns = losses = null; periodsRep = []; }
     var peersLeft = false;                                                                // whether a peer was recorded and then left out, so that the report can say so
     if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
       if (n.type !== 'tx' || !n.ext) return;
@@ -6815,7 +6900,7 @@
     base.evidence.coverage = leftOut;
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
     var model = { title: title, preparedBy: by, generated: Date.now(), madeWith: madeWithText(), evidence: base, nodes: base.nodes, edges: base.edges,
-                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
+                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, periods: periodsRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
                   dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
     return RP.build(model).then(function (r) {
@@ -7070,6 +7155,7 @@
       state.filter = d; syncFilterControls();
     }
     state.expandRange = cleanRange(v.expandRange); syncExpandChip();
+    state.periods = PD.clean(v.periods); renderPeriods();
     state.routeRef = typeof v.routeRef === 'string' && NV.isId(v.routeRef) ? canonicalId(v.routeRef) : null; findingsFor = null;
   }
   function syncFilterControls() {
@@ -7119,7 +7205,7 @@
     stopPlay(); state.client.abort(); state.client.resume();
     var hadName = state.wsName; if (snap) snap.wsName = hadName; setWsName('');                // the next case is not the name of this one
     setGraph(new M.Graph()); state.keep = new Set(); state.pinned = new Map(); state.selected = new Set(); state.selectedEdge = null;
-    state.filter.timeFrom = null; state.filter.timeTo = null; state.expandRange = null; syncExpandChip();
+    state.filter.timeFrom = null; state.filter.timeTo = null; state.expandRange = null; syncExpandChip(); state.periods = []; renderPeriods();
     state.focus = null; state.nav.reset(); ai.log = []; aiDrawLog();
     state.trace = emptyTrace(); state.vgroups = new Map(); state.hidden = new Set(); state.hideUndo = []; state.hideRedo = []; state.arrange = DEFAULT_ARRANGE;
     try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* not allowed here: the old hash stays, harmless */ }

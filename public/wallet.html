@@ -112,6 +112,18 @@ window.addEventListener('error', function (e) {
       <div id="chartTip" class="charttip" hidden></div>
     </div>
     <p class="hint" id="chartText"></p>
+    <details id="periodBox" class="periodbox">
+      <summary>Marked periods <output id="periodCount"></output></summary>
+      <p class="hint">Mark a reported incident window, a ransom demand or any dated event. It is drawn on the chart, and each period below says how many of this wallet's deposits came before it, inside it and after it. It goes in the JSON file and the report. All times are UTC. A period is your own mark: it says when something is reported to have happened, not that anything on the chain is connected to it.</p>
+      <div class="periodform">
+        <label>Name <input id="periodLabel" type="text" maxlength="60" placeholder="Incident window" spellcheck="false"></label>
+        <label>From <input id="periodFrom" type="text" placeholder="2026-11-02 or 2026-11-02 14:30" spellcheck="false"></label>
+        <label>To <input id="periodTo" type="text" placeholder="2026-11-04 (the whole day) or 2026-11-04 18:00" spellcheck="false"></label>
+        <button type="button" id="btnPeriodAdd" title="Add the period (at most 8)">Mark the period</button>
+      </div>
+      <p class="hint bad" id="periodErr" role="alert" hidden></p>
+      <div id="periodList"></div>
+    </details>
   </section>
 
   <section id="assocSec" hidden>
@@ -201,6 +213,7 @@ window.addEventListener('error', function (e) {
 <script src="js/hopline-model.js"></script>
 <script src="js/hopline-style.js"></script>
 <script src="js/hopline-analysis.js"></script>
+<script src="js/hopline-periods.js"></script>
 <script src="js/hopline-report.js"></script>
 <script src="js/hopline-price.js"></script>
 <script src="js/hopline-api.js"></script>

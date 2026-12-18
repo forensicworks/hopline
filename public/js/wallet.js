@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var A = HoplineApi, AD = HoplineAddress, S = HoplineStyle, W = HoplineWallet, LB = HoplineLabels, TG = HoplineTags, PK = HoplinePacks, PR = HoplinePrice, XT = HoplineExternal, IO = HoplineIO, RP = HoplineReport, AN = HoplineAnalysis;
+  var A = HoplineApi, AD = HoplineAddress, S = HoplineStyle, W = HoplineWallet, LB = HoplineLabels, TG = HoplineTags, PK = HoplinePacks, PR = HoplinePrice, XT = HoplineExternal, IO = HoplineIO, RP = HoplineReport, AN = HoplineAnalysis, PD = HoplinePeriods;
   var WT = HoplineWatch;
   var PREF_KEY = 'hopline.prefs.v1', PACKS_KEY = 'hopline.packs.v1', SESSION_KEY = 'hopline.workspace.v1', PAGE = 25, NL = String.fromCharCode(10);
 
@@ -64,7 +64,7 @@
   var state = { addr: null, stats: null, txs: [], done: false, busy: false, dir: 'all', client: null, led: null,
                 fiat: PR.cleanFiat(prefs.fiat), books: {}, today: null, todayAt: 0, fiatError: '', priceClient: null,
                 f: { text: '', from: null, to: null, min: null, max: null }, shown: 100, picked: [], cpShown: 10,
-                fetched: new Map(), statsAt: null, statsSource: null };                                // when, and from which server, the totals and each transaction arrived: what an export says about its evidence
+                fetched: new Map(), statsAt: null, statsSource: null, periods: [] };                                // when, and from which server, the totals and each transaction arrived: what an export says about its evidence
 
   // ---- small pieces --------------------------------------------------------------------------------------
   function message(text, bad, retry) {
@@ -256,7 +256,7 @@
 
   function redraw() {
     state.led = W.ledger(state.addr, state.txs, { known: known, balance: W.summary(state.stats).balance });
-    drawSummary(); drawChart(); drawAssoc(); drawCounterparties(); drawCluster(); drawLedger();
+    drawSummary(); renderPeriods(); drawAssoc(); drawCounterparties(); drawCluster(); drawLedger();
     $('source').textContent = 'Data: ' + A.hostOf(state.client.base) + (state.client.backup ? ' (backup ' + A.hostOf(state.client.backup.base) + ')' : '') + ' · ' + plural(state.client.total.network, 'request') + ' so far. Names come from the built-in list and the label lists saved by the workspace.';
   }
 
@@ -506,6 +506,12 @@
       chart.yticks.push({ y: y, label: yText[i] });
     });
     if (unit) { g.textAlign = 'right'; g.fillStyle = dim; g.fillText(unit, L - 8, 7); }
+    (state.periods || []).forEach(function (q) {                                                       // the periods the analyst marked: pale gold, dashed
+      if (q.to < a || q.from > b) return;
+      var x0 = X(Math.max(q.from, a)), x1 = X(Math.min(q.to, b)), bw = Math.max(2, x1 - x0);
+      g.fillStyle = 'rgba(233,211,106,0.12)'; g.fillRect(x0, T, bw, axisY - T);
+      g.save(); g.setLineDash([4, 3]); g.strokeStyle = '#e9d36a'; g.lineWidth = 1; g.strokeRect(x0 + 0.5, T + 0.5, bw, axisY - T - 1); g.restore();
+    });
     // the balance is steady between two transactions: a step line, with the area under it faded
     var base = Y(Math.max(lo, 0)), prev = v0, path = new Path2D(), fill = new Path2D();
     path.moveTo(X(a), Y(prev)); fill.moveTo(X(a), base); fill.lineTo(X(a), Y(prev));
@@ -534,6 +540,12 @@
         chart.buckets.push({ x0: x0, x1: x1, b: bk });
       });
     }
+    (state.periods || []).forEach(function (q) {                                                       // and their names, inside the band
+      if (q.to < a || q.from > b || !q.label) return;
+      var x0 = X(Math.max(q.from, a)), x1 = X(Math.min(q.to, b));
+      g.save(); g.beginPath(); g.rect(x0, T, Math.max(2, x1 - x0), 16); g.clip();
+      g.font = '11px Calibri, "Segoe UI", Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top'; g.fillStyle = '#e9d36a'; g.fillText(q.label, x0 + 4, T + 3); g.restore();
+    });
     var text = !P.length
       ? 'No confirmed transaction from ' + S.fmtTime(a, false) + ' to ' + S.fmtTime(b, false) + ' among the ' + fmtInt(s.points.length) + ' loaded: the balance stayed at ' + amt(ws.start.balance, ws.start.at) + '.'
       : 'The balance after each of the ' + fmtInt(P.length) + ' confirmed transactions ' + (win.zoomed ? 'in this period (of ' + fmtInt(s.points.length) + ' loaded)' : 'loaded') + ', from ' + S.fmtTime(P[0].time, false) + ' to ' + S.fmtTime(P[P.length - 1].time, false)
@@ -543,6 +555,29 @@
          : wantFiat ? ' A price is missing for some of these moments, so the chart is in Bitcoin.' : '';
     $('chartText').textContent = text; cv.setAttribute('aria-label', 'Balance over time. ' + text);
     chartBar(win); chartBanner(s.points[0].time);
+  }
+  // ---- marked periods ----------------------------------------------------------------------------------------------------------------------------------------------
+  function periodBtc(x) { return S.fmtBtc(x) + ' BTC'; }
+  /** The deposits of this wallet among the transactions loaded: the ones that brought it more than they took out. */
+  function periodDeposits() { return state.led ? state.led.rows.filter(function (r) { return r.net > 0; }).map(function (r) { return { time: r.time, sats: r.net }; }) : []; }
+  /** The Marked periods list under the chart, each with what it says about this wallet's deposits. */
+  function renderPeriods() {
+    var box = $('periodList'), deps = periodDeposits(), n = state.led ? state.led.rows.length : 0;
+    box.textContent = ''; $('periodCount').textContent = state.periods.length ? '(' + state.periods.length + ')' : '';
+    state.periods.forEach(function (q) {
+      var line = '(' + PD.formatTime(q.from) + ' to ' + PD.formatTime(q.to) + ' UTC)' + (n ? ': ' + PD.sentence(PD.stats(deps, q), q, { btc: periodBtc }) : '');
+      box.appendChild(el('div', { 'class': 'periodrow' }, [
+        el('p', { 'class': 'hint' }, [el('b', { text: q.label || 'Unnamed period' }), ' ' + line]),
+        el('button', { type: 'button', title: 'Remove this period', 'aria-label': 'Remove the period ' + (q.label || 'unnamed'), text: '\u00D7', onclick: function () { state.periods = state.periods.filter(function (z) { return z.id !== q.id; }); renderPeriods(); } })]));
+    });
+    if (state.periods.length && n) box.appendChild(el('p', { 'class': 'hint', text: 'Counts the ' + plural(n, 'transaction') + ' of this wallet that ' + (n === 1 ? 'is' : 'are') + ' loaded. A deposit is a transaction that brought the wallet more than it took out. A deposit inside a period says when the money came, not why.' }));
+    if (state.led) drawChart();
+  }
+  function addPeriod() {
+    var r = PD.add(state.periods, $('periodLabel').value, $('periodFrom').value, $('periodTo').value), e = $('periodErr');
+    e.textContent = r.ok ? '' : r.error; e.hidden = r.ok;
+    if (!r.ok) return;
+    state.periods = r.list; $('periodLabel').value = ''; $('periodFrom').value = ''; $('periodTo').value = ''; renderPeriods();
   }
   /** The period buttons, the dates of the period shown, the way back and the two settings. */
   function chartBar(win) {
@@ -750,6 +785,8 @@
     Array.prototype.forEach.call($('rangeSeg').querySelectorAll('button'), function (b) { b.addEventListener('click', function () { setRange(b.getAttribute('data-range')); }); });
     $('chartReset').addEventListener('click', function () { setRange('all'); });
     $('chartFilter').addEventListener('click', filterToPeriod);
+    $('btnPeriodAdd').addEventListener('click', addPeriod);
+    ['periodLabel', 'periodFrom', 'periodTo'].forEach(function (id) { $(id).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addPeriod(); } }); });
     $('chartFollow').addEventListener('change', function () { chart.follow = this.checked; if (state.led) drawChart(); });
     $('chartBars').addEventListener('change', function () { wprefs.bars = this.checked; saveWprefs(); if (state.led) drawChart(); });
     $('chartAuto').addEventListener('change', function () { wprefs.auto = this.checked; saveWprefs(); if (this.checked) autoLoad(); });
@@ -1233,7 +1270,7 @@
     });
     return { claims: function (a) { return LB.claimsOf(KNOWN[a]); }, packs: meta, meta: { generator: madeWithText('Hopline wallet overview') } };
   }
-  function exportJson(rows) { download(fileName('json'), IO.toJson(exportGraph(rows), { source: state.client.base, sources: exportSources() }), 'application/json'); }
+  function exportJson(rows) { download(fileName('json'), IO.toJson(exportGraph(rows), { source: state.client.base, sources: exportSources(), view: state.periods.length ? { periods: state.periods } : null }), 'application/json'); }
 
   /** What the report covers, in words: the whole history, the part that is loaded, or the part the search and limits showed. */
   function scopeText(n, only) {
@@ -1248,16 +1285,24 @@
       return { name: p.name, source: p.source || '', licence: p.licence || '', attribution: p.attribution || '', asOf: p.asOf || '' };
     });
   }
+  /** For the report: each marked period against this wallet's deposits among the transactions that are in the report. */
+  function reportPeriods(rows) {
+    var deps = rows.filter(function (r) { return r.net > 0; }).map(function (r) { return { time: r.time, sats: r.net }; });
+    return state.periods.map(function (q) {
+      return { label: q.label, from: q.from, to: q.to, wallets: [{ address: state.addr, tag: '', loaded: rows.length, text: PD.sentence(PD.stats(deps, q), q, { btc: periodBtc }) }] };
+    });
+  }
   function exportReport(rows, only) {
     var g = exportGraph(rows), an = AN.analyse(g, { known: function (a) { return !!known(a); } }), found = RP.analysisFor(an, function () { return true; });
     var title = LB.cleanText($('reportTitle').value, 120) || 'Hopline wallet report', by = LB.cleanText($('reportBy').value, 80), source = state.client.base;
-    var base = JSON.parse(IO.toJson(g, { source: source })), loaded = base.nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }).length;
+    var base = JSON.parse(IO.toJson(g, { source: source, view: state.periods.length ? { periods: state.periods } : null })), loaded = base.nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }).length;
     base.evidence = { generatedBy: madeWithText('Hopline wallet'), title: title, preparedBy: by, generated: new Date().toISOString(), source: source, fiat: state.fiat,
                       counts: { nodes: base.nodes.length, edges: base.edges.length, transactionsLoaded: loaded },
                       analysis: { transactions: found.tx, chains: found.chains, clusters: found.clusters, skipped: an.clusters.skipped, thresholds: AN.DEFAULTS } };
     var model = { title: title, preparedBy: by, generated: Date.now(), evidence: base, nodes: base.nodes, edges: base.edges, analysis: { tx: found.tx, chains: found.chains, clusters: found.clusters, skipped: an.clusters.skipped }, groups: [],
                   known: known, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var x = fx(s, t); return x ? x.text : ''; } : null, fiatNote: PR.note(state.fiat, S.fmtTimeFull),
-                  image: null, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; }, madeWith: madeWithText('Hopline wallet'), scopeText: scopeText(loaded, only) };
+                  image: null, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; }, madeWith: madeWithText('Hopline wallet'), scopeText: scopeText(loaded, only),
+                  periods: reportPeriods(rows) };
     return RP.build(model).then(function (r) {
       download(fileName('html', 'report'), r.html, 'text/html;charset=utf-8');
       message('Report written: ' + plural(loaded, 'transaction') + '. SHA-256 of its evidence: ' + r.hash.slice(0, 16) + '…');
