@@ -707,3 +707,35 @@ test('fileStem and fileName: a name goes in front of the file name with an under
   assert.ok(!/[\\/:*?"<>|\s]/.test(IO.fileStem('a\\b/c:d*e?f"g<h>i|j k')), 'nothing a file system refuses');
   assert.equal(IO.fileStem(12345), '12345', 'a number is text');
 });
+
+test('JSON can be written without the relay peers: they and their networks are gone, the times stay, the file says so, and the graph itself is untouched', () => {
+  const X = require('../public/js/hopline-external.js');
+  const { g, t } = sample(), txn = g.node(ID.tx(t.txid)), other = g.node(ID.tx(fx('tx_opreturn.json').txid));
+  const route = { status: 'ok', data: { announced: true, asns: [{ asn: 64496, holder: 'EXAMPLE-AS Example Hosting Ltd' }], resource: '203.0.113.0/24' } };
+  txn.ext = { blockcypher: X.toBlockcypherExt({ hash: t.txid, block_height: 1, confirmed: '2026-03-04T10:24:49Z', received: '2026-03-04T10:21:32.652Z', relayed_by: '203.0.113.9:8333' }, 1700000000),
+              relaynet: X.toRipeExt(route, { status: 'ok', data: {} }, '203.0.113.9:8333', 1700000001, X.ripestatUrl('prefix-overview', '203.0.113.9'), false) };
+  other.ext = { blockchaincom: X.toBlockchaincomExt({ time: 1772619692, block_height: 1 }, 1772620000, 1700000002, 'https://blockchain.info/rawtx/' + other.txid) };
+  const kept = JSON.stringify(txn.ext);
+
+  const plain = JSON.parse(IO.toJson(g, { now: 0 }));
+  assert.ok(!('leftOut' in plain), 'by default nothing is left out and the file does not mention it');
+  assert.ok(JSON.stringify(plain).includes('203.0.113.9') && JSON.stringify(plain).includes('64496'), 'the default file keeps the peer and its network, so that it opens again as it was left');
+
+  const text = IO.toJson(g, { now: 0, leavePeersOut: true }), d = JSON.parse(text);
+  assert.deepEqual(d.leftOut, { relayPeers: 1 }, 'one transaction had a peer, and the file says so');
+  assert.ok(!text.includes('203.0.113.9') && !text.includes('64496') && !text.includes('EXAMPLE-AS') && !text.includes('relaynet'), 'no address, no network anywhere in the file');
+  const bc = d.nodes.find((n) => n.id === txn.id).ext;
+  assert.deepEqual(Object.keys(bc), ['blockcypher']);
+  assert.equal(bc.blockcypher.received, txn.ext.blockcypher.received); assert.equal(bc.blockcypher.seen, true);
+  assert.deepEqual(d.nodes.find((n) => n.id === other.id).ext.blockchaincom.received, other.ext.blockchaincom.received, 'a transaction that had no peer is as it was');
+  assert.equal(JSON.stringify(txn.ext), kept, 'the workspace itself is not changed by writing a file');
+  const back = IO.fromJson(text).graph.node(txn.id);
+  assert.equal(back.ext.blockcypher.received, txn.ext.blockcypher.received, 'the file still opens, with the times');
+  // a file with no peer recorded, written without them: it says 0, so that the reader knows nothing was lost by accident
+  delete txn.ext;
+  assert.deepEqual(JSON.parse(IO.toJson(g, { now: 0, leavePeersOut: true })).leftOut, { relayPeers: 0 });
+  // only what was asked for is cut: the visible part and the option work together
+  txn.ext = { blockcypher: X.toBlockcypherExt({ hash: t.txid, block_height: 1, confirmed: '2026-03-04T10:24:49Z', received: '2026-03-04T10:21:32.652Z', relayed_by: '203.0.113.9:8333' }, 1700000000) };
+  const part = JSON.parse(IO.toJson(g, { now: 0, leavePeersOut: true, only: { nodes: new Set([other.id]), edges: new Set() } }));
+  assert.deepEqual([part.nodes.length, part.leftOut.relayPeers], [1, 0], 'a peer that is not in the file is not counted as left out of it');
+});

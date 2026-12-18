@@ -134,3 +134,17 @@ def test_the_open_menu_stays_on_a_phone_screen(wpage):
     box = wpage.locator("#exportMenu .menu-body").bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= 391, box
     assert wpage.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+
+
+def test_the_wallet_page_says_which_build_made_its_files_and_the_report_still_verifies(wpage, tmp_path):
+    goto(wpage)
+    wpage.evaluate("() => document.querySelector('script[src*=\"hopline-version.js\"]').setAttribute('src', 'js/hopline-version.js?v=abc1234')")
+    open_menu(wpage)
+    d = json.loads(save(wpage, "json", tmp_path, "w.json").read_text(encoding="utf-8"))
+    assert d["provenance"]["generator"] == "Hopline wallet overview abc1234"
+    open_menu(wpage)
+    p = save(wpage, "report", tmp_path, "r.html")
+    html = p.read_text(encoding="utf-8")
+    assert "made with Hopline wallet abc1234" in html and evidence(html)["evidence"]["generatedBy"] == "Hopline wallet abc1234"
+    r = verify(p)
+    assert r.returncode == 0 and "OK:" in r.stdout, "the build is inside what the hashes cover, and they still agree: " + r.stdout + r.stderr

@@ -1220,13 +1220,18 @@
     var want = new Set(rows.map(function (r) { return r.txid; }));
     return W.graphOf(state.addr, state.txs.filter(function (t) { return want.has(t.txid); }), { stats: state.stats, at: state.statsAt, source: state.statsSource, fetched: state.fetched });
   }
+  /** "Hopline wallet f145b10": the page and the deploy it came from, for every file this page writes (a copy run from a folder has no id, and says only what the page is). */
+  function madeWithText(what) {
+    var v = window.HoplineVersion && window.HoplineVersion.buildOf ? window.HoplineVersion.buildOf(document) : '';
+    return what + (v ? ' ' + v : '');
+  }
   /** What the lists that are on say about a wallet and about themselves, so the JSON file can keep their claims apart from your labels (see HoplineIO.toJson). */
   function exportSources() {
     var meta = {};
     PK.active(shipped, imported).concat(imported.filter(function (p) { return p.enabled; })).forEach(function (p) {
       meta[p.name] = { source: p.source || '', licence: p.licence || '', attribution: p.attribution || '', asOf: p.asOf || '', sourceUrl: p.sourceUrl || '' };
     });
-    return { claims: function (a) { return LB.claimsOf(KNOWN[a]); }, packs: meta, meta: { generator: 'Hopline wallet overview' } };
+    return { claims: function (a) { return LB.claimsOf(KNOWN[a]); }, packs: meta, meta: { generator: madeWithText('Hopline wallet overview') } };
   }
   function exportJson(rows) { download(fileName('json'), IO.toJson(exportGraph(rows), { source: state.client.base, sources: exportSources() }), 'application/json'); }
 
@@ -1247,12 +1252,12 @@
     var g = exportGraph(rows), an = AN.analyse(g, { known: function (a) { return !!known(a); } }), found = RP.analysisFor(an, function () { return true; });
     var title = LB.cleanText($('reportTitle').value, 120) || 'Hopline wallet report', by = LB.cleanText($('reportBy').value, 80), source = state.client.base;
     var base = JSON.parse(IO.toJson(g, { source: source })), loaded = base.nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }).length;
-    base.evidence = { generatedBy: 'Hopline wallet', title: title, preparedBy: by, generated: new Date().toISOString(), source: source, fiat: state.fiat,
+    base.evidence = { generatedBy: madeWithText('Hopline wallet'), title: title, preparedBy: by, generated: new Date().toISOString(), source: source, fiat: state.fiat,
                       counts: { nodes: base.nodes.length, edges: base.edges.length, transactionsLoaded: loaded },
                       analysis: { transactions: found.tx, chains: found.chains, clusters: found.clusters, skipped: an.clusters.skipped, thresholds: AN.DEFAULTS } };
     var model = { title: title, preparedBy: by, generated: Date.now(), evidence: base, nodes: base.nodes, edges: base.edges, analysis: { tx: found.tx, chains: found.chains, clusters: found.clusters, skipped: an.clusters.skipped }, groups: [],
                   known: known, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var x = fx(s, t); return x ? x.text : ''; } : null, fiatNote: PR.note(state.fiat, S.fmtTimeFull),
-                  image: null, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; }, madeWith: 'Hopline wallet', scopeText: scopeText(loaded, only) };
+                  image: null, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; }, madeWith: madeWithText('Hopline wallet'), scopeText: scopeText(loaded, only) };
     return RP.build(model).then(function (r) {
       download(fileName('html', 'report'), r.html, 'text/html;charset=utf-8');
       message('Report written: ' + plural(loaded, 'transaction') + '. SHA-256 of its evidence: ' + r.hash.slice(0, 16) + '…');

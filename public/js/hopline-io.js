@@ -30,17 +30,30 @@
   }
 
   // ---- JSON -----------------------------------------------------------------------------------
+  /**
+   * With opts.leavePeersOut the relay peers (IP addresses) that outside services named, and what was looked up about them (their networks), are not written: see HoplineExternal.leavePeersOut.
+   * The file then says so, in `leftOut: { relayPeers: n }` (n transactions had one; 0 means none was recorded), so that whoever reads it knows nothing was lost by accident.
+   * Without it the file keeps every answer, so that it opens again as the analyst left it.
+   */
   function toJson(graph, opts) {
     opts = opts || {};
-    var p = pick(graph, opts.only);
+    var p = pick(graph, opts.only), nodes = p.nodes, left = 0;
+    if (opts.leavePeersOut) nodes = nodes.map(function (n) {
+      if (n.type !== 'tx' || !n.ext) return n;
+      var r = Ext.leavePeersOut(n.ext), c = Object.assign({}, n);
+      if (r.had) left++;
+      if (r.ext) c.ext = r.ext; else delete c.ext;
+      return c;
+    });
     return JSON.stringify({
       format: FORMAT, version: VERSION,
       exported: new Date(opts.now != null ? opts.now : Date.now()).toISOString(),
       source: opts.source || null,
       view: opts.view || null,
       positions: opts.positions || null,
-      provenance: provenanceBlock(p.nodes, opts.sources),
-      nodes: p.nodes, edges: p.edges
+      provenance: provenanceBlock(nodes, opts.sources),
+      leftOut: opts.leavePeersOut ? { relayPeers: left } : undefined,
+      nodes: nodes, edges: p.edges
     }, null, 1);
   }
 
