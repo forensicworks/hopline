@@ -606,6 +606,20 @@
       h.push('</table>' + (wi.length > MAX_WALLETS ? '<p class="hint">The first ' + MAX_WALLETS + ' of ' + wi.length + ' are listed; the embedded data has them all.</p>' : ''));
     }
 
+    var mp = (model.periods || []).filter(function (x) { return x && x.from != null && x.to != null; });
+    if (mp.length) {
+      h.push('<h2>Marked periods</h2><p class="hint">Stretches of time the analyst marked, such as a reported incident window or the time a payment was demanded. A period is the analyst\'s own mark: a deposit inside it says when money came, not why, and nothing here shows that it was paid because of the event. '
+        + 'The counts cover only the transactions of that wallet that are in this report. Times are UTC.</p>');
+      mp.forEach(function (x) {
+        h.push('<h3>' + esc(x.label || 'Unnamed period') + '</h3><p>' + esc(t(x.from)) + ' to ' + esc(t(x.to)) + '</p>');
+        var ws = (x.wallets || []).filter(function (w) { return w && w.address; });
+        if (!ws.length) { h.push('<p class="hint">No wallet that the trace starts from or that is tagged THREAT or VICTIM is in this report, so there are no deposits to count against it.</p>'); return; }
+        h.push('<table><tr><th>Wallet</th><th>Loaded</th><th>Deposits against this period</th></tr>');
+        ws.forEach(function (w) { h.push('<tr><td><code>' + esc(w.address) + '</code>' + (w.tag ? ' <span class="hint">' + esc(w.tag) + '</span>' : '') + '</td><td>' + esc(String(w.loaded)) + '</td><td>' + esc(w.text) + '</td></tr>'); });
+        h.push('</table>');
+      });
+    }
+
     h.push('<h2>Method and limits</h2><ul>'
       + '<li><b>Data:</b> transactions, amounts, times and spending status were read from the source named in the summary at the retrieval times shown. "Unspent" means unspent when its status was last checked, not now. A wallet\'s <i>Received</i> and <i>Sent</i> count only the transactions in this report; its <i>Balance</i> is what the server reported for the whole address at the time shown, and is not read for every wallet.</li>'
       + '<li><b>Times:</b> a transaction\'s time is the time of the block that holds it, which the miner sets: the transaction may have been sent minutes or hours earlier.' + (te ? ' A first-seen time is what an outside service recorded; it is that service\'s claim and is not part of the chain.' : '') + (wi.length ? ' A time window is Hopline\'s reading of the blocks before the transaction\'s block, with a margin of a few minutes; it is an inference and says when a transaction can have been sent, not when it was.' : '') + '</li>'
