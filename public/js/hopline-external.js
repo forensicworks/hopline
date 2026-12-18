@@ -547,6 +547,27 @@
     return cut.map(function (r) { return r.name + ' ×' + r.count; }).join(', ') + (rows.length > cut.length ? ', and ' + (rows.length - cut.length) + ' more' : '');
   }
 
+  /**
+   * The answers kept on a transaction without the relay peer, for a file that is passed on: a source that is about the peer (its network) goes whole, and from the others the peer's address
+   * (`relay`) and the reply as it came (`raw`, which can name the peer) are blanked. `ext` itself is not changed. Returns { ext, had }: the answers that are left (null when none is) and
+   * whether a peer was recorded at all, so that the file can say that something was left out. Used by the workspace file and by the report, so the two cannot disagree about what a peer is.
+   */
+  function leavePeersOut(ext) {
+    var out = {}, had = false;
+    if (!isObj(ext)) return { ext: null, had: false };
+    Object.keys(ext).forEach(function (id) {
+      var d = REG.get(id), a = ext[id];
+      if (d && d.peer) { had = true; return; }
+      if (!isObj(a)) { out[id] = a; return; }
+      if (typeof a.relay === 'string' && a.relay) had = true;
+      var c = Object.assign({}, a);
+      if ('relay' in c) c.relay = '';
+      if ('raw' in c) c.raw = '';
+      out[id] = c;
+    });
+    return { ext: Object.keys(out).length ? out : null, had: had };
+  }
+
   // ---- the registry: one contract for every source -------------------------------------------------------------------
   var REG = new Map();
   /** Add a source. A source without `clean` or `describe` cannot be stored or shown, so it is refused. */
@@ -727,6 +748,6 @@
 
   return { parseBlockcypher: parseBlockcypher, lookupBlockcypher: lookupBlockcypher, toBlockcypherExt: toBlockcypherExt, blockcypherUrl: blockcypherUrl, parseBlockchaincom: parseBlockchaincom, lookupBlockchaincom: lookupBlockchaincom, toBlockchaincomExt: toBlockchaincomExt, blockchaincomUrl: blockchaincomUrl, firstSeen: firstSeen, timeRows: timeRows, utcText: utcText, gapText: gapText, relayText: relayText, relayHost: relayHost, BLOCKCYPHER_BASE: BLOCKCYPHER_BASE,
            lookupablePeer: lookupablePeer, parseRipePrefix: parseRipePrefix, parseRipeWhois: parseRipeWhois, toRipeExt: toRipeExt, lookupRipe: lookupRipe, ripestatUrl: ripestatUrl, peerOf: peerOf, networkLabel: networkLabel, networkFor: networkFor,
-           networkSummary: networkSummary, networkShare: networkShare, networkSummaryText: networkSummaryText, RIPESTAT_BASE: RIPESTAT_BASE, PEER_SOURCE: PEER_SOURCE,
+           networkSummary: networkSummary, networkShare: networkShare, networkSummaryText: networkSummaryText, leavePeersOut: leavePeersOut, RIPESTAT_BASE: RIPESTAT_BASE, PEER_SOURCE: PEER_SOURCE,
            relayUrl: relayUrl, SOURCES: SOURCES, register: register, unregister: unregister, source: source, list: list, describe: describe, entries: entries, lookupMany: lookupMany, parseArkham: parseArkham, tagFor: tagFor, toExt: toExt, cleanExt: cleanExt, lookupArkham: lookupArkham, proxyHealth: proxyHealth, arkhamUrl: arkhamUrl, ARKHAM_EXPLORER: ARKHAM_EXPLORER, RAW_LIMIT: RAW_LIMIT };
 }));

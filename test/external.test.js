@@ -608,3 +608,28 @@ test('lookupMany with the source for a peer: asks only after a yes, takes the pe
   assert.equal(f.calls.length, 2, 'two requests, for the one peer');
   assert.ok(f.calls.every((c) => !c.url.includes(A) && !c.url.includes('8333')), 'neither the transaction id nor the port is sent');
 });
+
+test('leavePeersOut: the peer, its network and the replies that can name it go; the times and everything else stay; nothing is changed in place', () => {
+  const A = '203.0.113.9:8333';
+  const route = { status: 'ok', data: { announced: true, asns: [{ asn: 64496, holder: 'EXAMPLE-AS Example Hosting Ltd' }], resource: '203.0.113.0/24' } };
+  const ext = {
+    blockcypher: X.toBlockcypherExt({ hash: 'a'.repeat(64), block_height: 1, confirmed: '2026-03-04T10:24:49Z', received: '2026-03-04T10:21:32.652Z', relayed_by: A }, 1700000000),
+    blockchaincom: X.toBlockchaincomExt({ time: 1772619692, block_height: 1 }, 1772620000, 1700000002, 'https://blockchain.info/rawtx/' + 'a'.repeat(64)),
+    relaynet: X.toRipeExt(route, { status: 'ok', data: {} }, A, 1700000001, X.ripestatUrl('prefix-overview', '203.0.113.9'), false)
+  };
+  const before = JSON.stringify(ext), r = X.leavePeersOut(ext);
+  assert.equal(JSON.stringify(ext), before, 'the answers kept on the transaction are not touched');
+  assert.equal(r.had, true);
+  assert.deepEqual(Object.keys(r.ext), ['blockcypher', 'blockchaincom'], 'the network is about the peer: it goes whole');
+  assert.equal(r.ext.blockcypher.relay, ''); assert.equal(r.ext.blockcypher.raw, '');
+  assert.equal(r.ext.blockcypher.received, ext.blockcypher.received, 'what the service said about the time stays');
+  assert.equal(r.ext.blockcypher.seen, true);
+  assert.ok(!JSON.stringify(r.ext).includes('203.0.113.9') && !JSON.stringify(r.ext).includes('64496'), 'neither the address nor its network is anywhere in what is left');
+  // no peer recorded: nothing to report, and what is there is kept
+  const quiet = X.leavePeersOut({ blockchaincom: ext.blockchaincom });
+  assert.deepEqual([quiet.had, Object.keys(quiet.ext)], [false, ['blockchaincom']]);
+  // only a peer's network on it: nothing is left, and that is null (the vertex then has no outside answers at all)
+  assert.deepEqual(X.leavePeersOut({ relaynet: ext.relaynet }), { ext: null, had: true });
+  assert.deepEqual(X.leavePeersOut(undefined), { ext: null, had: false });
+  assert.deepEqual(X.leavePeersOut('x'), { ext: null, had: false });
+});

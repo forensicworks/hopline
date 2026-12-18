@@ -46,6 +46,18 @@
   /** "ae67f10, committed 12 Nov 2026 00:36 UTC". */
   function describe(v) { return v.version + (v.committed ? ', committed ' + when(v.committed) : ''); }
 
+  /**
+   * The id a published copy was deployed with: the `?v=` that tools/build_site.py puts on the address of every script of a page. It names the deploy, so it moves with every deploy (a daily refresh
+   * of the label packs included), where HOPLINE_CONFIG.version names the last change to the code. A file that says which it was made with names the exact copy of the site, packs and all.
+   * '' for a copy that has none (a local run).
+   */
+  function buildOf(doc) {
+    try {
+      var s = doc && doc.querySelector && doc.querySelector('script[src*="hopline-version.js"]'), m = s && /[?&]v=([0-9A-Za-z._-]{1,40})(?:[&#]|$)/.exec(s.getAttribute('src') || '');
+      return m ? m[1] : '';
+    } catch (e) { return ''; }
+  }
+
   /** Time to look again? (Never looked, or `every` ms have passed.) */
   function due(now, last, every) { return last == null || now - last >= every; }
 
@@ -99,5 +111,5 @@
     return own;
   }
 
-  return { parse: parse, isNewer: isNewer, when: when, describe: describe, due: due, start: start, FIRST_MS: FIRST_MS, EVERY_MS: EVERY_MS, IDLE_MS: IDLE_MS };
+  return { parse: parse, isNewer: isNewer, when: when, describe: describe, buildOf: buildOf, due: due, start: start, FIRST_MS: FIRST_MS, EVERY_MS: EVERY_MS, IDLE_MS: IDLE_MS };
 }));

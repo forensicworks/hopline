@@ -7,7 +7,7 @@
   'use strict';
 
   var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, balanceOf = M.balanceOf;
-  var ID = M.ID, SH = HoplineShare;
+  var ID = M.ID, SH = HoplineShare, MF = HoplineManifest;
   var KNOWN_BASE = window.HOPLINE_KNOWN || {};
   var KNOWN = Object.assign({}, KNOWN_BASE);              // the built-in list plus the label packs that are switched on, rebuilt in place by rebuildKnown()
   var SAMPLE = '0f58c9a7aee48bd72ffd929fd3ac80bf95db5be13a6493b2f954de9ae659710d';
@@ -6623,10 +6623,14 @@
     });
     return meta;
   }
+  /** "Hopline workspace f145b10": this page and the deploy it came from, for every file it writes (a copy run from a folder has no id, and says only "Hopline workspace"). */
+  function madeWithText() {
+    var v = window.HoplineVersion && window.HoplineVersion.buildOf ? window.HoplineVersion.buildOf(document) : '';
+    return 'Hopline workspace' + (v ? ' ' + v : '');
+  }
   function exportSources() {
-    var meta = packMeta(), ver = '';
-    try { var sc = document.querySelector('script[src*="workspace.js"]'), m = sc && /[?&]v=([\w.-]+)/.exec(sc.getAttribute('src')); if (m) ver = ' ' + m[1]; } catch (e) { /* no version in the address: a copy run from a folder */ }
-    return { claims: function (a) { return LB.claimsOf(KNOWN[a]); }, packs: meta, meta: { generated: Date.now(), generator: 'Hopline workspace' + ver, dataSource: sourceBase() } };
+    var meta = packMeta();
+    return { claims: function (a) { return LB.claimsOf(KNOWN[a]); }, packs: meta, meta: { generated: Date.now(), generator: madeWithText(), dataSource: sourceBase() } };
   }
 
   /** How the fiat values in a report were worked out, in words. */
@@ -6695,12 +6699,9 @@
     var peersLeft = false;                                                                // whether a peer was recorded and then left out, so that the report can say so
     if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
       if (n.type !== 'tx' || !n.ext) return;
-      XT.list('tx').forEach(function (src) {
-        var e = n.ext[src.id]; if (!e) return;
-        if (src.peer) { delete n.ext[src.id]; peersLeft = true; return; }               // the network of the peer is about the peer: it goes with it
-        if (e.relay) peersLeft = true; e.relay = ''; e.raw = '';
-      });
-      if (!Object.keys(n.ext).length) delete n.ext;
+      var r = XT.leavePeersOut(n.ext);                                                  // the network of the peer is about the peer: it goes with it
+      if (r.had) peersLeft = true;
+      if (r.ext) n.ext = r.ext; else delete n.ext;
     });
     if (base.view) { delete base.view.name; }                                  // the workspace name is for the names of files: it is not in the report
     if (base.view) delete base.view.hidden;                                    // what you hid is not part of what is reported
@@ -6719,7 +6720,7 @@
     var loadedTx = base.nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }).length;
     var groups = traceOn() ? Array.from(state.trace.groups.values()).map(reportGroup).filter(Boolean) : [];
     if (base.view && base.view.trace) { delete base.view.trace.groups; delete base.view.trace.seq; }              // the members of a group are not among this file's vertices: they are listed under groups instead
-    base.evidence = { generatedBy: 'Hopline workspace', title: title, preparedBy: by, generated: new Date().toISOString(), source: sourceBase(), fiat: state.fiat,
+    base.evidence = { generatedBy: madeWithText(), title: title, preparedBy: by, generated: new Date().toISOString(), source: sourceBase(), fiat: state.fiat,
                       counts: { nodes: base.nodes.length, edges: base.edges.length, transactionsLoaded: loadedTx },
                       analysis: { transactions: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped, thresholds: AN.DEFAULTS } };
     if (groups.length) base.evidence.groups = groups;
@@ -6727,7 +6728,7 @@
     var leftOut = reportLeftOut(base);
     base.evidence.coverage = leftOut;
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
-    var model = { title: title, preparedBy: by, generated: Date.now(), evidence: base, nodes: base.nodes, edges: base.edges,
+    var model = { title: title, preparedBy: by, generated: Date.now(), madeWith: madeWithText(), evidence: base, nodes: base.nodes, edges: base.edges,
                   analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
                   dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
@@ -6755,8 +6756,58 @@
     return out;
   }
 
+  /**
+   * Under the box that leaves the relay peers out of the workspace file: how many transactions of what the file would hold carry one, and what the file will do about it. The file keeps
+   * them unless the box is ticked (it has to open again as the analyst left it), so a file that is passed on must not depend on remembering the box.
+   */
+  function refreshPeerHint() {
+    var h = $('exportPeersHint'); if (!h) return;
+    var only = $('exportVisible').checked ? computeView(state.filter, state.keep, focusOpt(), traceOnly(), hiddenOpt()) : null, n = 0;
+    state.graph.nodes.forEach(function (nd) { if (nd.type === 'tx' && (!only || only.nodes.has(nd.id)) && XT.peerOf(nd)) n++; });
+    var off = $('exportNoPeers').checked;
+    h.hidden = !n; h.classList.toggle('warn', !!n && !off);
+    var one = n === 1, subject = plural(n, 'transaction') + (one ? ' here carries' : ' here carry'), them = one ? 'it' : 'them';
+    h.textContent = !n ? '' : off ? subject + ' a relay peer' + (one ? '' : ' each') + '. The workspace file will not.'
+      : subject + ' a relay peer (an IP address)' + (one ? '' : ' each') + '; the workspace file keeps ' + them + ' and any network looked up for ' + them + '. Tick the box above before you pass the file on.';
+  }
+
+  // ---- the list of files to hand over, with their hashes -----------------------------------------------------------------
+  var LIST_MAX_FILES = 40, LIST_MAX_BYTES = 256 * 1048576, LIST_MAX_PURE = 20 * 1048576, LIST_MAX_TEXT = 64 * 1048576;
+  /** SHA-256 of a file's bytes as lower-case hex: the browser's own when it has one, else ours (slow, so only for a file up to 20 MB). */
+  function hashBytes(buf) {
+    function hex(b) { return Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(''); }
+    if (typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest) {
+      try { return crypto.subtle.digest('SHA-256', buf).then(function (d) { return hex(new Uint8Array(d)); }); } catch (e) { /* fall through to the slow way */ }
+    }
+    if (buf.byteLength > LIST_MAX_PURE) return Promise.reject(new Error('this browser has no SHA-256 for a file this large'));
+    return Promise.resolve(hex(AD.sha256(Array.from(new Uint8Array(buf)))));
+  }
+  /** Read the files the person chose, here and nowhere else, and write the list (size, SHA-256, and what a Hopline file says about itself) as one text file. */
+  function listFiles(files) {
+    files = files.slice(0, LIST_MAX_FILES);
+    if (!files.length) return Promise.resolve(false);
+    var rows = [], tooBig = 0;
+    return files.reduce(function (chain, f) {
+      return chain.then(function () {
+        if (f.size > LIST_MAX_BYTES) { tooBig++; return null; }
+        return f.arrayBuffer().then(function (buf) {
+          var text = /\.(json|html?)$/i.test(f.name) && f.size <= LIST_MAX_TEXT ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(buf) : null;
+          return hashBytes(buf).then(function (hash) {
+            return MF.inspect(text, { sha256Hex: RP.sha256Hex }).then(function (info) { rows.push({ name: f.name, size: f.size, sha256: hash, info: info }); });
+          });
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      if (!rows.length) { toast('Nothing was listed: ' + (tooBig ? 'the files are larger than ' + Math.round(LIST_MAX_BYTES / 1048576) + ' MB.' : 'no file was read.'), true); return false; }
+      download('hopline-files-' + stamp() + '.txt', MF.build(rows, { now: Date.now(), madeWith: madeWithText() }), 'text/plain;charset=utf-8');
+      toast('List written: ' + plural(rows.length, 'file') + (tooBig ? '; ' + plural(tooBig, 'file') + ' too large to hash here and left out' : '') + '.', !!tooBig);
+      return true;
+    }, function (e) { toast('The list could not be made: ' + (e && e.message ? e.message : e), true); return false; });
+  }
+
   function doExport(kind) {
     var g = state.graph;
+    if (kind === 'manifest') { $('fileManifest').value = ''; $('fileManifest').click(); return; }          // the files it lists are chosen, not the ones on screen: it needs no graph
     if (!g.nodes.size) { toast('Nothing to export yet.', true); return; }
     if (kind === 'report') { $('exportMenu').open = false; doReport(); return; }
     if (kind === 'idlink') { doShareIds(); return; }
@@ -6766,7 +6817,11 @@
     if (only && kind === 'json' && traceOn()) only = withGroupMembers(only);
     var name = 'hopline-' + stamp();
     if (fiatOn() && !fiatLoaded() && (kind === 'csv-edges' || kind === 'graphml')) toast('Prices are not loaded, so the fiat columns are empty.', true);
-    if (kind === 'json') download(name + '.json', IO.toJson(g, { only: only, view: viewState(), source: sourceBase(), sources: exportSources() }), 'application/json');
+    if (kind === 'json') {
+      var noPeers = !!($('exportNoPeers') && $('exportNoPeers').checked);
+      download(name + '.json', IO.toJson(g, { only: only, view: viewState(), source: sourceBase(), sources: exportSources(), leavePeersOut: noPeers }), 'application/json');
+      if (noPeers) toast('Workspace file written without the relay peers or their networks.', false);
+    }
     else if (kind === 'csv-nodes') download(name + '-nodes.csv', '﻿' + IO.toCsv(g, 'nodes', { only: only, analysis: exportAnalysis(), sources: exportSources() }), 'text/csv;charset=utf-8');
     else if (kind === 'csv-edges') download(name + '-edges.csv', '﻿' + IO.toCsv(g, 'edges', { only: only, fiat: exportFiat(), analysis: exportAnalysis() }), 'text/csv;charset=utf-8');
     else if (kind === 'graphml') download(name + '.graphml', IO.toGraphMl(g, { only: only, fiat: exportFiat(), analysis: exportAnalysis(), sources: exportSources() }), 'application/xml');
@@ -7202,6 +7257,9 @@
     $('shareMax').addEventListener('change', function () { state.shareMax = SH.limitOf(this.value); this.value = state.shareMax; savePrefs(); });
     $('shareOut').addEventListener('focus', function () { this.select(); });
     Array.prototype.forEach.call(document.querySelectorAll('[data-export]'), function (b) { b.addEventListener('click', function () { doExport(b.getAttribute('data-export')); }); });
+    $('exportMenu').addEventListener('toggle', function () { if (this.open) refreshPeerHint(); });
+    $('exportVisible').addEventListener('change', refreshPeerHint); $('exportNoPeers').addEventListener('change', refreshPeerHint);
+    $('fileManifest').addEventListener('change', function () { var f = Array.prototype.slice.call(this.files || []); this.value = ''; listFiles(f); $('exportMenu').open = false; });
     $('btnClear').addEventListener('click', function () {
       var b = $('btnClear');
       if (!state.graph.nodes.size) return;

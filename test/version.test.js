@@ -52,3 +52,16 @@ test('nothing starts by itself in a place without a page, and a window without a
 test('the timing is the same for everyone unless the settings say otherwise: a first look soon after the page opens, then every half hour', () => {
   assert.equal(V.FIRST_MS, 3000); assert.equal(V.EVERY_MS, 30 * 60 * 1000); assert.equal(V.IDLE_MS, 10 * 60 * 1000);
 });
+
+test('buildOf: the id a page was deployed with comes from the address of its scripts, and a copy without one says nothing', () => {
+  const page = (src) => ({ querySelector: (sel) => (sel === 'script[src*="hopline-version.js"]' && src != null ? { getAttribute: () => src } : null) });
+  assert.equal(V.buildOf(page('js/hopline-version.js?v=f145b10')), 'f145b10');
+  assert.equal(V.buildOf(page('js/hopline-version.js?x=1&v=ae67f10')), 'ae67f10');
+  assert.equal(V.buildOf(page('js/hopline-version.js?v=ae67f10#top')), 'ae67f10');
+  assert.equal(V.buildOf(page('js/hopline-version.js')), '', 'a copy run from a folder has none');
+  assert.equal(V.buildOf(page('js/hopline-version.js?v=')), '');
+  assert.equal(V.buildOf(page('js/hopline-version.js?v=a b')), '', 'only a plain id is taken');
+  assert.equal(V.buildOf(page(null)), '', 'no such script');
+  assert.equal(V.buildOf(null), ''); assert.equal(V.buildOf({}), '');
+  assert.equal(V.buildOf({ querySelector: () => { throw new Error('boom'); } }), '', 'a page that cannot be asked is not an error');
+});
