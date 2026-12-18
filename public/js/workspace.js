@@ -2629,7 +2629,7 @@
   }
 
   function externalCard(n) {
-    if (n.type === 'tx') return timeCard(n);
+    if (n.type === 'tx') { var tc = timeCard(n), nc = networkCard(n); return nc ? el('div', {}, [tc, nc]) : tc; }
     var box = el('div', { 'class': 'insp-section' }, [el('span', { 'class': 'lbl', text: 'External sources' })]);
     XT.list('addr').forEach(function (s) {
       var ext = n.ext && n.ext[s.id];
@@ -2647,7 +2647,7 @@
    */
   function timeCard(n) {
     var box = el('div', { 'class': 'insp-section' }, [el('span', { 'class': 'lbl', text: 'Time evidence' })]);
-    var srcs = XT.list('tx'), third = srcs.filter(function (s) { return XT.source(s.id).third !== false; });
+    var srcs = XT.list('tx').filter(function (s) { return !s.peer; }), third = srcs.filter(function (s) { return XT.source(s.id).third !== false; });          // what a source says about the peer has its own card
     if (third.length) {
       var parts = third.map(function (s) {
         var def = XT.source(s.id);
@@ -2797,7 +2797,7 @@
 
   /** In "N selected": for each transaction source, what it said about the selected transactions; for the services that send ids to a third party a box each and one button that asks the ticked ones, for the ones they were not asked about (at most 30 at a time). */
   function timeList(txIds) {
-    var g = state.graph, srcs = XT.list('tx'); if (!srcs.length || !txIds.length) return null;
+    var g = state.graph, srcs = XT.list('tx').filter(function (s) { return !s.peer; }); if (!srcs.length || !txIds.length) return null;
     var wrap = el('div', {}), parts = [], last = null;
     srcs.forEach(function (s) {
       var def = XT.source(s.id), kinds = def.kinds || { good: 'useful', none: 'not useful' }, asked = 0, good = 0, todo = [];
@@ -2828,6 +2828,54 @@
       wrap.insertBefore(el('div', { 'class': 'insp-section' }, [el('div', { 'class': 'insp-actions' }, [grp.button])]), last.nextSibling);
     }
     return wrap;
+  }
+
+  /**
+   * The network of the peer that passed a transaction on, in the transaction's details. A service (BlockCypher) can name the first peer; this asks RIPE NCC whose network its address is on. What is sent is the PEER'S ADDRESS, not the
+   * transaction id, so its box says that. Shown only when a peer is recorded or a network was asked for; with a Tor or private peer there is nothing to ask. Below the answer: how many of the peers looked up on this canvas share its network.
+   */
+  function networkCard(n) {
+    var def = XT.source(XT.PEER_SOURCE), ext = n.ext && n.ext[def.id], relay = XT.peerOf(n);
+    if (!def || (!relay && !ext)) return null;
+    var box = el('div', { 'class': 'insp-section', id: 'peerNetwork' }, [el('span', { 'class': 'lbl', text: def.label })]), look = relay ? XT.lookupablePeer(relay) : { host: '', why: 'none' };
+    if (relay && look.host) {
+      var grp = askGroup([{ s: { id: def.id, short: def.short }, ids: [n.id], had: !!ext, boxId: 'chk' + capOf(def.id), text: 'Send the peer\'s IP address (' + look.host + ') to ' + def.name + ' (' + def.host + ')' }],
+                         'btnPeerNetwork', function (ticked) { return ticked.length ? (ext ? def.ask.again : def.ask.button) : 'Tick the box to look up the network'; }, def.ask.tip);
+      grp.labels.forEach(function (l) { box.appendChild(l); });
+      box.appendChild(el('div', { 'class': 'insp-actions' }, [grp.button]));
+    } else if (relay) {
+      box.appendChild(el('p', { 'class': 'hint', text: look.why === 'onion' ? 'The peer is a Tor address: it has no network to look up.' : 'The peer is not a public address: it has no network to look up.' }));
+    }
+    if (ext) {
+      box.appendChild(sourceCard(n, def.id, ext));
+      var sh = XT.networkShare(Array.from(state.graph.nodes.values()), n);
+      if (sh) box.appendChild(el('p', { 'class': 'hint', id: 'peerShare', text: sh.of > 1 ? 'On this canvas, ' + sh.same + ' of the ' + sh.of + ' peers that were looked up are on this network (' + sh.name + ').'
+                                          : 'This is the only peer looked up on this canvas so far: look up more to see how common its network is.' }));
+    }
+    return box;
+  }
+
+  /** In "N selected": the networks of the peers of the selected transactions that were looked up, and a box and a button for the ones that were not (at most 30 at a time). null when none has a peer and none was asked. */
+  function networkList(txIds) {
+    var g = state.graph, def = XT.source(XT.PEER_SOURCE), asked = [], todo = [];
+    if (!def) return null;
+    txIds.forEach(function (id) {
+      var n = g.nodes.get(id); if (!n) return;
+      if (n.ext && n.ext[def.id]) asked.push(n); else if (XT.lookupablePeer(XT.peerOf(n)).host) todo.push(id);
+    });
+    if (!asked.length && !todo.length) return null;
+    var sum = XT.networkSummary(asked), kids = [el('span', { 'class': 'lbl', text: def.label + ' (' + plural(txIds.length, 'transaction') + ')' })];
+    kids.push(el('p', { 'class': 'hint', text: asked.length ? def.short + ' was asked about ' + asked.length + ': ' + sum.looked + ' with a network.' + (todo.length ? ' ' + todo.length + ' not asked yet.' : '') : def.intro }));
+    if (sum.rows.length) kids.push(el('p', { 'class': 'hint', id: 'peerNetworks', text: 'Networks of those peers: ' + XT.networkSummaryText(sum, 6) + '.' }));
+    var section = el('div', { 'class': 'insp-section', id: 'peerNetworkList' }, kids);
+    if (todo.length) {
+      var batch = todo.slice(0, 30), count = batch.length < todo.length ? batch.length + ' of ' + todo.length : plural(batch.length, 'peer');
+      var grp = askGroup([{ s: { id: def.id, short: def.short }, ids: batch, count: count, boxId: 'chk' + capOf(def.manyId.replace(/^btn/, '')), text: 'Send ' + (batch.length === 1 ? 'the peer\'s IP address' : 'the ' + batch.length + ' peer IP addresses') + ' to ' + def.name + ' (' + def.host + ')' }],
+                         def.manyId, function (ticked) { return ticked.length ? def.ask.many.replace('%s', count) : 'Tick the box to look up the networks'; }, def.ask.manyTip);
+      grp.labels.forEach(function (l) { section.appendChild(l); });
+      section.appendChild(el('div', { 'class': 'insp-actions' }, [grp.button]));
+    }
+    return section;
   }
 
   // ---- right-click menu -----------------------------------------------------------------------
@@ -2932,6 +2980,7 @@
       ctxItem(m, 'Spenders →', function () { expandNode(n.id, 'forward'); });
       ctxItem(m, '← Funding', function () { expandNode(n.id, 'backward'); });
       XT.list('tx').forEach(function (s) {
+        if (s.peer && !XT.peerOf(n)) return;                                                  // the network of a peer can be asked for only when a service named one
         ctxItem(m, XT.source(s.id).ask[n.ext && n.ext[s.id] ? 'again' : 'button'] + '…', function () {
           if (!s.third) { lookupTxSource(s.id, [n.id], true); return; }
           setSel([n.id]); showInspector();                                                        // the box that confirms what is sent is in the details: go there
@@ -3515,7 +3564,11 @@
       var dl0 = el('dl', { 'class': 'kv' }); kv(dl0, 'Total value', S.fmtBtc(tot) + ' BTC'); box.appendChild(dl0);
       var kinds = { addr: 0, tx: 0 }; ids.forEach(function (id) { var t = g.nodes.get(id).type; if (t in kinds) kinds[t]++; });
       if (kinds.addr) box.appendChild(balanceList(ids.filter(function (id) { return g.nodes.get(id).type === 'addr'; })));
-      if (kinds.tx) { var tl = timeList(ids.filter(function (id) { return g.nodes.get(id).type === 'tx'; })); if (tl) box.appendChild(tl); }
+      if (kinds.tx) {
+        var txs = ids.filter(function (id) { return g.nodes.get(id).type === 'tx'; }), tl = timeList(txs), nl = networkList(txs);
+        if (tl) box.appendChild(tl);
+        if (nl) box.appendChild(nl);
+      }
       var total = traceOn() ? state.trace.shown.size : visibleIds().length;
       var cps = copyButtons(ids); if (cps.length) box.appendChild(el('div', { 'class': 'insp-actions' }, cps));
       box.appendChild(el('div', { 'class': 'insp-actions' }, [hideBtn(ids), removeBtn(ids), deleteBtn(ids),
@@ -6641,7 +6694,13 @@
     } catch (e) { money = zone = patterns = losses = null; }
     var peersLeft = false;                                                                // whether a peer was recorded and then left out, so that the report can say so
     if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
-      if (n.type === 'tx' && n.ext) XT.list('tx').forEach(function (src) { var e = n.ext[src.id]; if (e) { if (e.relay) peersLeft = true; e.relay = ''; e.raw = ''; } });
+      if (n.type !== 'tx' || !n.ext) return;
+      XT.list('tx').forEach(function (src) {
+        var e = n.ext[src.id]; if (!e) return;
+        if (src.peer) { delete n.ext[src.id]; peersLeft = true; return; }               // the network of the peer is about the peer: it goes with it
+        if (e.relay) peersLeft = true; e.relay = ''; e.raw = '';
+      });
+      if (!Object.keys(n.ext).length) delete n.ext;
     });
     if (base.view) { delete base.view.name; }                                  // the workspace name is for the names of files: it is not in the report
     if (base.view) delete base.view.hidden;                                    // what you hid is not part of what is reported
