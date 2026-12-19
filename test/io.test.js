@@ -334,7 +334,7 @@ test('the node CSV names what each outside source said about a wallet in one cel
   g.upsertNode({ id: ID.addr('B'), type: 'addr', address: 'B', ext: { arkham: { found: false, at: 1700000000 } } });
   g.upsertNode({ id: ID.addr('C'), type: 'addr', address: 'C' });
   const rows = parseCsv(IO.toCsv(g, 'nodes')), col = rows[0].indexOf('ext_lookups');
-  assert.equal(IO.NODE_COLS.indexOf('op_return_parts'), IO.NODE_COLS.length - 3 - IO.SRC_COLS.length, 'added at the end (only the src_ columns and the two basis columns come after it): the columns a script already reads stay where they were');
+  assert.equal(IO.NODE_COLS.indexOf('op_return_parts'), IO.NODE_COLS.length - 6 - IO.SRC_COLS.length, 'added at the end (only the src_ columns, the two basis columns and the three model-note columns come after it): the columns a script already reads stay where they were');
   assert.equal(IO.NODE_COLS.indexOf('ext_lookups') + 2, IO.NODE_COLS.indexOf('op_return_parts'), 'the two OP_RETURN columns follow the last column that existed before them');
   const by = (id) => rows.find((r) => r[0] === ID.addr(id))[col];
   assert.equal(by('A'), 'Arkham Intelligence: =HYPERLINK("http://x") · Hot (cex) [2023-11-14 22:13:20 UTC]', 'the cell starts with the source, never with the name, so a name that begins with = cannot start a formula');
@@ -664,7 +664,7 @@ test('basis: the node CSV and GraphML carry the analyst\'s own basis and the one
   const { g, sources } = srcGraph();
   g.annotate(ID.addr('A'), 'My suspect', 'my hypothesis', 'Chainalysis report p. 4'); g.annotate(ID.addr('C'), 'Only mine', '');
   const rows = parseCsv(IO.toCsv(g, 'nodes', { sources })), c = (n) => rows[0].indexOf(n), by = (id) => rows.find((r) => r[0] === ID.addr(id));
-  assert.deepEqual(IO.NODE_COLS.slice(-3), ['src_all', 'basis', 'name_basis']);
+  assert.deepEqual(IO.NODE_COLS.slice(-6), ['src_all', 'basis', 'name_basis', 'note_by', 'assistant_suggestion', 'assistant_suggestion_by']);
   assert.equal(by('A')[c('basis')], 'Chainalysis report p. 4');
   assert.ok(by('A')[c('name_basis')].startsWith('analyst: Chainalysis report p. 4 | OFAC SDN list (Bitcoin): '), by('A')[c('name_basis')]);
   assert.equal(by('C')[c('basis')], ''); assert.equal(by('C')[c('name_basis')], 'analyst: no basis recorded', 'a label with nothing behind it is said so in the file');
@@ -738,4 +738,58 @@ test('JSON can be written without the relay peers: they and their networks are g
   txn.ext = { blockcypher: X.toBlockcypherExt({ hash: t.txid, block_height: 1, confirmed: '2026-03-04T10:24:49Z', received: '2026-03-04T10:21:32.652Z', relayed_by: '203.0.113.9:8333' }, 1700000000) };
   const part = JSON.parse(IO.toJson(g, { now: 0, leavePeersOut: true, only: { nodes: new Set([other.id]), edges: new Set() } }));
   assert.deepEqual([part.nodes.length, part.leftOut.relayPeers], [1, 0], 'a peer that is not in the file is not counted as left out of it');
+});
+
+// ---- notes a model wrote: the file keeps them apart from the analyst's own, says who wrote them, and does not trust what it reads -----------------
+function modelNotes() {
+  const g = new Graph();
+  g.upsertNode({ id: ID.addr('A'), type: 'addr', address: 'A' }); g.upsertNode({ id: ID.addr('B'), type: 'addr', address: 'B' }); g.upsertNode({ id: ID.addr('C'), type: 'addr', address: 'C' });
+  g.annotate(ID.addr('A'), 'Kept', ''); g.suggestNote(ID.addr('A'), 'kept words', 'LLM m1', 1700000000); g.keepSuggestion(ID.addr('A'));
+  g.suggestNote(ID.addr('B'), '=HYPERLINK("http://x") proposal', 'LLM m2', 1700000000);
+  g.annotate(ID.addr('C'), '', 'only mine');
+  return g;
+}
+
+test('model notes: a suggestion and the mark on a kept note survive a JSON round trip, and the file says which class of words each is', () => {
+  const g = modelNotes(), text = IO.toJson(g, {}), d = JSON.parse(text);
+  const back = IO.fromJson(text).graph;
+  assert.deepEqual([back.nodes.get(ID.addr('A')).note, back.nodes.get(ID.addr('A')).noteBy, back.nodes.get(ID.addr('A')).suggestion], ['kept words', 'LLM m1', undefined]);
+  assert.deepEqual(back.nodes.get(ID.addr('B')).suggestion, { text: '=HYPERLINK("http://x") proposal', by: 'LLM m2', at: 1700000000 });
+  assert.equal(back.nodes.get(ID.addr('C')).noteBy, undefined, 'a note of the analyst\'s has no mark');
+  assert.equal(d.nodes.find((n) => n.id === ID.addr('B')).note, undefined, 'a suggestion is not in the analyst\'s note field');
+  assert.match(d.provenance === null ? IO.toJson(g, { sources: { claims: () => [], packs: {}, meta: {} } }) : text, /LANGUAGE MODEL \(words a model on the analyst's computer wrote/);
+  const withSources = JSON.parse(IO.toJson(g, { sources: { claims: () => [], packs: {}, meta: {} } }));
+  assert.match(withSources.provenance.about, /nodes\[\]\.suggestion is a note a model proposed and the analyst has not kept; nodes\[\]\.noteBy/);
+});
+
+test('model notes: a file is not trusted: a mark with no note, a suggestion that is not text, too long, or has no writer is cleaned', () => {
+  const file = (nodes) => JSON.stringify({ format: 'hopline-workspace', version: 1, nodes, edges: [] });
+  const a = (extra) => Object.assign({ id: 'addr:A', type: 'addr', address: 'A' }, extra);
+  const read = (extra) => IO.fromJson(file([a(extra)])).graph.nodes.get('addr:A');
+  assert.equal(read({ noteBy: 'LLM m' }).noteBy, undefined, 'a mark with no note is dropped');
+  assert.equal(read({ note: 'n', noteBy: 7 }).noteBy, undefined); assert.equal(read({ note: 'n', noteBy: { x: 1 } }).noteBy, undefined);
+  assert.equal(read({ note: 'n', noteBy: ' LLM\nm ' + 'z'.repeat(200) }).noteBy.length, 80); assert.ok(!/\n/.test(read({ note: 'n', noteBy: 'LLM\nm' }).noteBy));
+  assert.equal(read({ suggestion: 'plain text' }).suggestion, undefined); assert.equal(read({ suggestion: ['x'] }).suggestion, undefined);
+  assert.equal(read({ suggestion: { text: '   ' } }).suggestion, undefined); assert.equal(read({ suggestion: { text: 5 } }).suggestion, undefined);
+  assert.deepEqual(read({ suggestion: { text: 'ok', by: 9, at: 'x' } }).suggestion, { text: 'ok', by: 'LLM', at: null }, 'a suggestion always says who wrote it');
+  assert.equal(read({ suggestion: { text: 'q'.repeat(900), by: 'LLM m' } }).suggestion.text.length, 300);
+  assert.deepEqual(read({ suggestion: { text: 'ok', by: 'LLM m', at: 12.7, extra: '<script>' } }).suggestion, { text: 'ok', by: 'LLM m', at: 12 }, 'only its three fields are kept');
+});
+
+test('model notes: the nodes CSV and GraphML give them their own columns after the ones that existed, and a spreadsheet cannot run them', () => {
+  const g = modelNotes(), rows = parseCsv(IO.toCsv(g, 'nodes')), c = (n) => rows[0].indexOf(n), by = (id) => rows.find((r) => r[0] === ID.addr(id));
+  assert.deepEqual(IO.NODE_COLS.slice(-3), ['note_by', 'assistant_suggestion', 'assistant_suggestion_by']);
+  assert.deepEqual([by('A')[c('note')], by('A')[c('note_by')], by('A')[c('assistant_suggestion')]], ['kept words', 'LLM m1', '']);
+  assert.deepEqual([by('B')[c('note')], by('B')[c('note_by')], by('B')[c('assistant_suggestion_by')]], ['', '', 'LLM m2'], 'a suggestion is not in the note column');
+  assert.equal(by('B')[c('assistant_suggestion')], '\'=HYPERLINK("http://x") proposal', 'a formula is defused');
+  assert.deepEqual([by('C')[c('note_by')], by('C')[c('assistant_suggestion')]], ['', '']);
+  const x = IO.toGraphMl(g, {});
+  ['note_by', 'assistant_suggestion', 'assistant_suggestion_by'].forEach((k) => assert.ok(x.includes('<key id="n_' + k + '" for="node" attr.name="' + k + '"'), k));
+  const a = x.slice(x.indexOf('<node id="addr:A">'), x.indexOf('</node>', x.indexOf('<node id="addr:A">'))), b = x.slice(x.indexOf('<node id="addr:B">'), x.indexOf('</node>', x.indexOf('<node id="addr:B">')));
+  assert.ok(a.includes('<data key="n_note_by">LLM m1</data>') && !a.includes('assistant_suggestion'), a);
+  assert.ok(b.includes('<data key="n_assistant_suggestion_by">LLM m2</data>') && !b.includes('n_note_by'), b);
+  assert.ok(b.includes('<data key="n_assistant_suggestion">=HYPERLINK(&quot;http://x&quot;) proposal</data>') && !b.includes('<data key="n_note">'), 'the proposal is in its own attribute, never in note: ' + b);
+  const declared = new Set([...x.matchAll(/<key id="([^"]+)"/g)].map((m) => m[1]));
+  [...x.matchAll(/<data key="([^"]+)"/g)].forEach((m) => assert.ok(declared.has(m[1]), 'undeclared key ' + m[1]));
+  assert.match(x, /LANGUAGE MODEL \(words a model on the analyst&apos;s computer wrote\): assistant_suggestion/, 'the file\'s own legend names the class');
 });

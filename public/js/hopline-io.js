@@ -72,6 +72,19 @@
   }
 
   /** Where a transaction was fetched from and the habits of its wallet: numbers and a URL only, nothing else survives an import. */
+  /** The mark on a note and a suggestion from a model: only text of the right shape and length is kept, a mark without a note goes, and a suggestion always says who wrote it. */
+  function cleanNotes(c) {
+    if ('noteBy' in c) {
+      var by = typeof c.noteBy === 'string' && typeof c.note === 'string' && c.note ? Model.oneLine(c.noteBy, Model.BY_MAX) : '';
+      if (by) c.noteBy = by; else delete c.noteBy;
+    }
+    if ('suggestion' in c) {
+      var s = c.suggestion, text = s && typeof s === 'object' && !Array.isArray(s) && typeof s.text === 'string' ? Model.oneLine(s.text, Model.SUGGESTION_MAX) : '';
+      if (!text) delete c.suggestion;
+      else c.suggestion = { text: text, by: (typeof s.by === 'string' && Model.oneLine(s.by, Model.BY_MAX)) || 'LLM', at: typeof s.at === 'number' && isFinite(s.at) ? Math.floor(s.at) : null };
+    }
+  }
+
   function cleanProvenance(c) {
     function int(v, lo, hi) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= lo && v <= hi; }
     if ('version' in c && !int(c.version, -2147483648, 2147483647)) delete c.version;
@@ -106,6 +119,7 @@
       if ('ext' in c) { var x = Ext.cleanExt(c.ext, c.type === 'tx' ? 'tx' : 'addr'); if (x) c.ext = x; else delete c.ext; }
       if ('noCluster' in c && c.noCluster !== true) delete c.noCluster;      // only the flag itself is meaningful
       cleanProvenance(c);
+      cleanNotes(c);
       if (c.type === 'addr' && typeof c.address === 'string') {            // bech32 is case-insensitive: one vertex per address, however it was written
         var canon = Addr.normalise(c.address), cid = 'addr:' + canon;
         if (cid !== c.id) { idMap.set(c.id, cid); c.id = cid; }
@@ -228,6 +242,7 @@
     }).join(' | ');
   }
   var JSON_ABOUT = 'Who said it. ANALYST (entered by the person who made this file): nodes[].label, note, basis (where the name the analyst gave a wallet comes from), tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): provenance.wallets and nodes[].ext. '
+    + 'LANGUAGE MODEL (words a model on the analyst\'s computer wrote, which are not the analyst\'s unless kept): nodes[].suggestion is a note a model proposed and the analyst has not kept; nodes[].noteBy, when present, says the analyst\'s note includes words a model wrote and the analyst kept (for example "LLM gpt-oss:20b"). '
     + 'Hopline\'s own guesses (patterns, clusters, likely change) are not stored in this file. Everything else is on-chain data or arithmetic on it; '
     + 'nodes[].dataProtocol and dataParts are Hopline\'s reading of an OP_RETURN by fixed rules (a protocol is named by its marker and is not checked against that protocol\'s own ledger).';
   /**
@@ -259,7 +274,7 @@
                    'first_seen_unix', 'last_seen_unix', 'received_sat', 'sent_sat', 'degree', 'op_return_text', 'op_return_hex',
                    'tag', 'color', 'shape', 'ext_arkham_name', 'ext_arkham_type', 'ext_arkham_label',
                    'patterns', 'cluster', 'cluster_size', 'excluded_from_clustering', 'data_source', 'retrieved_unix', 'retrieved_utc', 'version', 'locktime', 'balance_sat', 'balance_pending_sat', 'balance_as_of_utc', 'ext_lookups', 'op_return_protocol', 'op_return_parts',
-                   'src_pack', 'src_label', 'src_category', 'src_url', 'src_note', 'src_licence', 'src_attribution', 'src_as_of', 'src_sanctions', 'src_count', 'src_all', 'basis', 'name_basis'];
+                   'src_pack', 'src_label', 'src_category', 'src_url', 'src_note', 'src_licence', 'src_attribution', 'src_as_of', 'src_sanctions', 'src_count', 'src_all', 'basis', 'name_basis', 'note_by', 'assistant_suggestion', 'assistant_suggestion_by'];
   /** The columns that say what a public list or a built-in list says about a wallet (src_*): not your label, tag or note (label, note, tag), and not a guess of Hopline's (patterns, cluster, likely_change). */
   var SRC_COLS = NODE_COLS.filter(function (c) { return c.indexOf('src_') === 0; });
   var EDGE_COLS = ['edge_id', 'txid', 'kind', 'source', 'source_label', 'target', 'target_label', 'amount_sat', 'amount_btc', 'time_unix', 'time_utc',
@@ -296,7 +311,7 @@
                         cell(n.source), cell(n.fetchedAt), cell(n.fetchedAt != null ? Style.fmtTimeFull(n.fetchedAt) : ''), cell(n.version), cell(n.locktime),
                         cell(bal ? bal.confirmed : ''), cell(bal ? bal.pending : ''), cell(bal && n.statsAt != null ? Style.fmtTimeFull(n.statsAt) : ''), cell(lookupsText(n)), cell(protocolText(n)), cell(partsText(n)),
                         cell(src.pack), cell(src.label), cell(src.category), cell(src.url), cell(src.note), cell(src.licence), cell(src.attribution), cell(src.asOf), cell(src.sanctions ? 'true' : ''), cell(src.count, true), cell(src.all),
-                        cell(n.basis), cell(nameBasis(n, opts.sources).text)]));
+                        cell(n.basis), cell(nameBasis(n, opts.sources).text), cell(n.noteBy), cell(n.suggestion && n.suggestion.text), cell(n.suggestion && n.suggestion.by)]));
       });
     }
     return lines.join('\r\n') + '\r\n';
@@ -358,10 +373,11 @@
                 ['tag', 'string'], ['color', 'string'], ['shape', 'string'], ['ext_arkham_name', 'string'], ['ext_arkham_type', 'string'],
                 ['patterns', 'string'], ['cluster', 'string'], ['cluster_size', 'int'], ['excluded_from_clustering', 'boolean'], ['balance', 'long'], ['ext_lookups', 'string'], ['op_return_protocol', 'string'], ['op_return_parts', 'string'],
                 ['src_pack', 'string'], ['src_label', 'string'], ['src_category', 'string'], ['src_url', 'string'], ['src_note', 'string'], ['src_licence', 'string'], ['src_attribution', 'string'],
-                ['src_as_of', 'string'], ['src_sanctions', 'boolean'], ['src_count', 'int'], ['src_all', 'string'], ['basis', 'string'], ['name_basis', 'string']];
+                ['src_as_of', 'string'], ['src_sanctions', 'boolean'], ['src_count', 'int'], ['src_all', 'string'], ['basis', 'string'], ['name_basis', 'string'], ['note_by', 'string'], ['assistant_suggestion', 'string'], ['assistant_suggestion_by', 'string']];
   /** What a GraphML file says about itself (graph attributes, which Gephi shows apart, and NetworkX and yEd read): when, by what, from where, and which lists its src_* attributes came from. */
   var G_GRAPH = [['exported_utc', 'string'], ['generator', 'string'], ['data_source', 'string'], ['field_groups', 'string'], ['sources_used', 'string']];
   var FIELD_GROUPS = 'Who said it. ANALYST (entered by the person who made this file): label, note, basis (where the name the analyst gave a wallet comes from), tag, color, shape. PUBLIC OR OUTSIDE SOURCE (what a list or a service says, with its name, licence and the date of its data: a claim, not a finding): src_* and ext_*. '
+    + 'LANGUAGE MODEL (words a model on the analyst\'s computer wrote): assistant_suggestion (with assistant_suggestion_by) is a note a model proposed that the analyst has not kept; note_by, when filled, says the note includes words a model wrote and the analyst kept. '
     + 'HOPLINE INFERENCE (guesses from the chain, not facts): patterns, cluster, cluster_size, excluded_from_clustering, likely_change. name_basis is the one-line statement of what each name rests on: the basis the analyst wrote, or the list with its source, the date of its data and its licence, or that none is recorded. Everything else is on-chain data or arithmetic on it; '
     + 'op_return_protocol and op_return_parts are Hopline\'s reading of an OP_RETURN by fixed rules (a protocol is named by its marker and is not checked against that protocol\'s own ledger).';
   var G_EDGE = [['kind', 'string'], ['txid', 'string'], ['amount', 'long'], ['amount_btc', 'string'], ['time', 'long'], ['time_utc', 'string'], ['spent', 'boolean'],
@@ -398,6 +414,7 @@
       data('n_', 'src_pack', src.pack); data('n_', 'src_label', src.label); data('n_', 'src_category', src.category); data('n_', 'src_url', src.url); data('n_', 'src_note', src.note);
       data('n_', 'src_licence', src.licence); data('n_', 'src_attribution', src.attribution); data('n_', 'src_as_of', src.asOf); if (src.sanctions) data('n_', 'src_sanctions', true); data('n_', 'src_count', src.count); data('n_', 'src_all', src.all);
       data('n_', 'basis', n.basis); data('n_', 'name_basis', nameBasis(n, opts.sources).text);
+      data('n_', 'note_by', n.noteBy); data('n_', 'assistant_suggestion', n.suggestion && n.suggestion.text); data('n_', 'assistant_suggestion_by', n.suggestion && n.suggestion.by);
       data('n_', 'patterns', an.patterns); data('n_', 'cluster', an.cluster); data('n_', 'cluster_size', an.clusterSize); if (n.noCluster === true) data('n_', 'excluded_from_clustering', true);
       out.push('    </node>');
     });

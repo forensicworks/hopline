@@ -292,8 +292,56 @@
     if (!n) return false;
     label = (label || '').trim(); note = (note || '').trim();
     if (label) n.label = label; else delete n.label;
-    if (note) n.note = note; else delete n.note;
+    if (note) n.note = note; else { delete n.note; delete n.noteBy; }                 // a note that is gone has no writer to name
     if (basis !== undefined) { basis = (basis || '').trim().slice(0, 300); if (basis) n.basis = basis; else delete n.basis; }
+    return true;
+  };
+
+  // ---- a note written by a model ------------------------------------------------------------------------------------------------------------
+  // A model may propose a note for a vertex. It is kept in its own field (`suggestion`), apart from your label, tag and note, until you keep it. Keeping it puts its words
+  // in your note, and the note then carries a mark (`noteBy`, for example "LLM gpt-oss:20b") that stays when you edit the text, until you say the note is yours.
+  var SUGGESTION_MAX = 300, BY_MAX = 80, NOTE_MAX = 4000;
+  function oneLine(s, max) { return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max); }
+  /** The mark of a model: "LLM" and its name, or "LLM" alone when the name is not known. */
+  function llmMark(model) { var m = oneLine(model, BY_MAX - 4); return m ? 'LLM ' + m : 'LLM'; }
+
+  /**
+   * Put a note a model wrote on a vertex as a suggestion (at most 300 characters, on one line), marked with the model that wrote it. It does not touch your label, tag or note.
+   * A vertex holds one suggestion: a newer one replaces the older. `by` is the mark (see llmMark). Returns false when the vertex is unknown or the text is empty.
+   */
+  Graph.prototype.suggestNote = function (id, text, by, at) {
+    var n = this.nodes.get(id), t = oneLine(text, SUGGESTION_MAX);
+    if (!n || !t) return false;
+    n.suggestion = { text: t, by: oneLine(by, BY_MAX) || 'LLM', at: typeof at === 'number' && isFinite(at) ? Math.floor(at) : null };
+    return true;
+  };
+  /** Throw a suggestion away. Returns false when there was none. */
+  Graph.prototype.dropSuggestion = function (id) {
+    var n = this.nodes.get(id);
+    if (!n || !n.suggestion) return false;
+    delete n.suggestion;
+    return true;
+  };
+  /**
+   * Keep the suggestion as your note: its words go at the end of the note (after a blank line when there is one already) and the note carries the mark of the model that wrote them.
+   * A note several models wrote names each once. Returns false when there is no suggestion, or the note would be longer than 4000 characters (nothing is changed then).
+   */
+  Graph.prototype.keepSuggestion = function (id) {
+    var n = this.nodes.get(id), s = n && n.suggestion;
+    if (!s) return false;
+    var note = n.note ? n.note + '\n\n' + s.text : s.text;
+    if (note.length > NOTE_MAX) return false;
+    var names = (n.noteBy ? String(n.noteBy).split(', ') : []).concat(s.by);
+    n.note = note;
+    n.noteBy = oneLine(names.filter(function (x, i) { return names.indexOf(x) === i; }).join(', '), BY_MAX);
+    delete n.suggestion;
+    return true;
+  };
+  /** Say the note is yours: the mark of a model is taken off. Returns false when the note had none. */
+  Graph.prototype.markNoteMine = function (id) {
+    var n = this.nodes.get(id);
+    if (!n || !n.noteBy) return false;
+    delete n.noteBy;
     return true;
   };
 
@@ -620,5 +668,5 @@
     return g;
   };
 
-  return { Graph: Graph, ID: ID, habitsOf: habitsOf, decodeOpReturn: decodeOpReturn, OP_RETURN_PROTOCOLS: OP_RETURN_PROTOCOLS, protocolInfo: protocolInfo, dataLabel: dataLabel, dataOf: dataOf, decodeOmni: decodeOmni, omniAmount: omniAmount, OMNI_PROPERTIES: OMNI_PROPERTIES, mergeInto: mergeInto, balanceOf: balanceOf, balanceState: balanceState, historyRead: historyRead, historyOpen: historyOpen, txPartial: txPartial, spendingComplete: spendingComplete };
+  return { Graph: Graph, ID: ID, llmMark: llmMark, oneLine: oneLine, SUGGESTION_MAX: SUGGESTION_MAX, BY_MAX: BY_MAX, habitsOf: habitsOf, decodeOpReturn: decodeOpReturn, OP_RETURN_PROTOCOLS: OP_RETURN_PROTOCOLS, protocolInfo: protocolInfo, dataLabel: dataLabel, dataOf: dataOf, decodeOmni: decodeOmni, omniAmount: omniAmount, OMNI_PROPERTIES: OMNI_PROPERTIES, mergeInto: mergeInto, balanceOf: balanceOf, balanceState: balanceState, historyRead: historyRead, historyOpen: historyOpen, txPartial: txPartial, spendingComplete: spendingComplete };
 }));
