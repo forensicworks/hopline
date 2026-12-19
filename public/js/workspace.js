@@ -8,6 +8,7 @@
 
   var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, balanceOf = M.balanceOf;
   var ID = M.ID, SH = HoplineShare, MF = HoplineManifest, TXT = HoplineText;
+  var HB = HoplineHabitBase;                                                                 // how common a habit is on the chain: a sample of public blocks
   var PD = HoplinePeriods;                                                                   // the periods the analyst marked on the time line
   var KNOWN_BASE = window.HOPLINE_KNOWN || {};
   var KNOWN = Object.assign({}, KNOWN_BASE);              // the built-in list plus the label packs that are switched on, rebuilt in place by rebuildKnown()
@@ -3602,6 +3603,11 @@
         if (n.fee != null) kvf(dl, 'Fee', fmtInt(n.fee) + ' sat' + (n.vsize ? ' (' + (n.fee / n.vsize).toFixed(1) + ' sat/vB)' : ''), fiatOf(n.fee, n.time));
         if (n.coinbase) kv(dl, 'Note', 'Coinbase: creates new coins');
         var fpr = AN.fingerprint(n); if (fpr) kv(dl, 'Wallet habits', fpr.text + habitShareText(fpr));
+        if (fpr && !n.coinbase) {                                                         // against the chain as well: a sample of blocks at the time of this transaction
+          var chainKey = HoplineTiming.comboKey('v' + fpr.version, fpr.lock, fpr.seqs || 'none');
+          dl.appendChild(el('dt', { text: 'On the chain' }));
+          dl.appendChild(el('dd', {}, [habitChainControls(n.confirmed === false ? [] : [n.height], function (res) { var t = HB.shareText(res, 'combo', chainKey); return t ? 'The same combination: ' + t + '.' : ''; })]));
+        }
         if (n.fetchedAt != null) kv(dl, 'Fetched', S.fmtTimeFull(n.fetchedAt) + (n.source ? ' from ' + n.source.replace(/^https?:\/\//i, '').replace(/\/api\/?$/, '') : ''));
       }
       box.appendChild(dl);
@@ -4077,6 +4083,40 @@
   function groupShort(k) { return /^addr:/.test(k) ? S.shortId(k.slice(5), 6) : /^tx:/.test(k) ? 'tx ' + S.shortId(k.slice(3), 6) : k; }
   function cmpStartsText(a) { return a.slice(0, 3).map(groupShort).join(', ') + (a.length > 3 ? ' and ' + (a.length - 3) + ' more' : ''); }
   function groupName(g) { return g.label ? g.label + ' (' + groupShort(g.key) + ')' : groupShort(g.key); }
+  // ---- how common a habit is on the chain: a sample of a few public blocks around the dates of the transactions ----------------------------------------------
+  var habitChain = { done: new Map(), busy: new Set(), err: new Map() };            // by the blocks that are sampled; kept for this session, like a comparison card
+  /** Ask the data source for the blocks (HoplineHabitBase.measure) and show the result. Only block heights and page numbers leave the page. */
+  function habitChainAsk(heights) {
+    var key = HB.keyOf(heights); if (!key || habitChain.busy.has(key)) return;
+    habitChain.busy.add(key); habitChain.err.delete(key); showInspector(true);
+    HB.measure(state.client, heights, { host: hostOf(state.client.base) }).then(function (res) { habitChain.done.set(key, res); },
+      function (e) { if (!e || e.kind !== 'aborted') habitChain.err.set(key, e && e.message ? e.message : String(e)); })
+      .then(function () { habitChain.busy.delete(key); showInspector(true); });
+  }
+  function habitChainResult(heights) { return habitChain.done.get(HB.keyOf(heights)) || null; }
+  /** What to add to a habit line once the chain has been sampled: " · 412 of 1,180 sampled transactions on the chain do the same (35%)", or nothing. */
+  function chainBit(res, feature, value, minBase) { var t = res ? HB.shareText(res, feature, value, minBase) : ''; return t ? ' \u00B7 ' + t : ''; }
+  /**
+   * The ask, in the details of a habit: a button (with what it would ask for), then while it reads a line saying so, then what the sample was, or why it could not be read.
+   * `headline(res)` is the line for the result, for places that have no habit line of their own to add it to.
+   */
+  function habitChainControls(heights, headline) {
+    var key = HB.keyOf(heights), plan = HB.plan(heights), host = hostOf(state.client.base), box = el('div', { 'class': 'habitchain' });
+    if (!plan.blocks.length) { box.appendChild(el('p', { 'class': 'hint', text: 'Not measured on the chain: no transaction here is in a block yet.' })); return box; }
+    var res = habitChain.done.get(key), err = habitChain.err.get(key);
+    if (habitChain.busy.has(key)) { box.appendChild(el('p', { 'class': 'hint', role: 'status', text: 'Reading ' + plural(plan.blocks.length, 'block') + ' from ' + host + ' (' + plural(plan.requests, 'request') + ')\u2026' })); return box; }
+    if (res) {
+      var head = headline ? headline(res) : ''; if (head) box.appendChild(el('p', { 'class': 'hint', text: head }));
+      box.appendChild(el('p', { 'class': 'hint', text: HB.sampleText(res) + ' A sample of whole blocks, a measurement and not a score: it says what ordinary traffic did around then, not what these wallets did.' }));
+      return box;
+    }
+    if (err) box.appendChild(el('p', { 'class': 'hint bad', role: 'alert', text: err }));
+    box.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', text: err ? 'Try again on the chain' : 'How common on the chain?',
+      title: 'Ask ' + host + ' for a few public blocks (heights ' + plan.blocks.join(', ') + ') and count the same habits over a sample of their transactions: ' + plural(plan.requests, 'request') + '. No transaction id and no address from this workspace is sent.',
+      onclick: function () { habitChainAsk(heights); } })]));
+    box.appendChild(el('p', { 'class': 'hint', text: 'Asks ' + host + ' for ' + plural(plan.blocks.length, 'public block') + ' (' + plan.blocks.join(', ') + '), about ' + plural(plan.requests, 'request') + '. Only block heights and page numbers are sent: no transaction id and no address from this workspace.' }));
+    return box;
+  }
   /** The card of one comparison: who, where each group came from, the pairs close in time between them, how many such pairs chance gives, the habits side by side, and what limits it. */
   function cmpCard(c, r) {
     var box = el('div', { 'class': 'cmpcard' });
@@ -4103,12 +4143,14 @@
     });
     if (r.pairs.length > 10) box.appendChild(el('div', { 'class': 'hint', text: '\u2026 and ' + (r.pairs.length - 10) + ' more' }));
     box.appendChild(el('span', { 'class': 'lbl', text: 'Habits' }));
+    var cardHeights = A.heights.concat(B.heights), chainRes = habitChainResult(cardHeights);
     r.habits.rows.forEach(function (x) {
       var none = x.missing ? 'not known' : 'no single value', left = x.feature + ': ' + (x.a == null ? none : x.a) + ' / ' + (x.b == null ? none : x.b);
-      box.appendChild(el('div', { 'class': 'hint', text: left + (x.missing ? ' \u2014 not known' : x.mixed ? ' \u2014 mixed' : x.same ? ' \u2014 same' + (x.common ? ' (what most wallets do)' : '') + (x.base ? ' \u00B7 ' + HoplineTiming.baseText(x.base, r.habits.minBase) : '') : ' \u2014 different') }));
+      box.appendChild(el('div', { 'class': 'hint', text: left + (x.missing ? ' \u2014 not known' : x.mixed ? ' \u2014 mixed' : x.same ? ' \u2014 same' + (x.common ? ' (what most wallets do)' : '') + (x.base ? ' \u00B7 ' + HoplineTiming.baseText(x.base, r.habits.minBase) : '') + (x.same ? chainBit(chainRes, x.feature, x.a, r.habits.minBase) : '') : ' \u2014 different') }));
     });
     var cb = r.habits.combination;
-    if (cb) box.appendChild(el('div', { 'class': 'hint', text: 'all three together: ' + HoplineTiming.comboText(cb.a) + (cb.same ? '' : ' / ' + HoplineTiming.comboText(cb.b)) + (cb.same ? ' \u2014 same' + (cb.base ? ' \u00B7 ' + HoplineTiming.baseText(cb.base, r.habits.minBase) : '') : ' \u2014 different') }));
+    if (cb) box.appendChild(el('div', { 'class': 'hint', text: 'all three together: ' + HoplineTiming.comboText(cb.a) + (cb.same ? '' : ' / ' + HoplineTiming.comboText(cb.b)) + (cb.same ? ' \u2014 same' + (cb.base ? ' \u00B7 ' + HoplineTiming.baseText(cb.base, r.habits.minBase) : '') + chainBit(chainRes, 'combo', cb.a, r.habits.minBase) : ' \u2014 different') }));
+    if (r.habits.rows.some(function (x) { return x.same && x.feature !== 'shape'; }) || (cb && cb.same)) box.appendChild(habitChainControls(cardHeights));
     r.habits.changeMatches.forEach(function (m) {
       box.appendChild(el('div', { 'class': 'hint', text: 'Both changed ' + m.feature + ' ' + m.from + ' \u2192 ' + m.to + ' (one between ' + S.fmtTime(m.windowA[0]) + ' and ' + S.fmtTime(m.windowA[1]) + ', the other between ' + S.fmtTime(m.windowB[0]) + ' and ' + S.fmtTime(m.windowB[1])
                                                     + (m.overlap ? '; the windows overlap' : '; the windows do not overlap') + ')' }));
@@ -7206,6 +7248,7 @@
     var hadName = state.wsName; if (snap) snap.wsName = hadName; setWsName('');                // the next case is not the name of this one
     setGraph(new M.Graph()); state.keep = new Set(); state.pinned = new Map(); state.selected = new Set(); state.selectedEdge = null;
     state.filter.timeFrom = null; state.filter.timeTo = null; state.expandRange = null; syncExpandChip(); state.periods = []; renderPeriods();
+    habitChain.done.clear(); habitChain.err.clear();
     state.focus = null; state.nav.reset(); ai.log = []; aiDrawLog();
     state.trace = emptyTrace(); state.vgroups = new Map(); state.hidden = new Set(); state.hideUndo = []; state.hideRedo = []; state.arrange = DEFAULT_ARRANGE;
     try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* not allowed here: the old hash stays, harmless */ }
