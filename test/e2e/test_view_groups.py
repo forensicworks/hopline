@@ -4,7 +4,7 @@ import json
 import pytest
 
 from chains import tid
-from helpers import open_query, settle, toast_text
+from helpers import open_query, autosaved, settle, toast_text
 from test_grouping import busy_wallet
 from test_wallet_panel import W, W_ID
 
@@ -114,7 +114,7 @@ def test_the_group_goes_with_the_focus_view_and_with_the_wallet_it_hangs_from(fp
 
 def test_a_group_survives_a_reload_and_a_file_and_is_not_in_the_graph_data(fpage, mock, tmp_path):
     start(fpage, mock); fold_exch(fpage)
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.click("#exportMenu summary")
     with fpage.expect_download() as dl:
         fpage.click("[data-export=json]")

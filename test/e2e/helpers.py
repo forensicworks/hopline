@@ -61,6 +61,13 @@ def settle(page):
     idle(page)
 
 
+def autosaved(page):
+    """Wait until the autosave has run. It is debounced (800 ms after the last change), so a session that is read from storage, or restored after a reload, has to wait for it: a fixed
+    wait of a second leaves 300 ms to spare, which a busy machine takes away."""
+    settle(page)
+    page.wait_for_function("() => !window.__hopline.savePending", timeout=15000)
+
+
 def selected(page):
     return page.evaluate("() => [...window.__hopline.state.selected]")
 

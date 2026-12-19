@@ -7260,9 +7260,10 @@
 
   // ---- autosave -------------------------------------------------------------------------------
   function scheduleSave() {
-    clearTimeout(saveTimer);
+    clearTimeout(saveTimer); saveTimer = null;
     if (!state.persist) return;
     saveTimer = setTimeout(function () {
+      saveTimer = null;
       if (!$('restore').hidden) return;                                  // the saved session is still waiting for a decision
       if (!state.graph.nodes.size) { store.del(SAVE_KEY); return; }
       var text = IO.toJson(state.graph, { view: viewState() });
@@ -7529,7 +7530,7 @@
     $('showLabels').addEventListener('change', function () { state.showLabels = this.checked; refresh(); savePrefs(); });
     $('persist').addEventListener('change', function () {
       state.persist = this.checked; savePrefs();
-      if (state.persist) scheduleSave(); else { clearTimeout(saveTimer); store.del(SAVE_KEY); toast('Saved session deleted from this browser.'); }
+      if (state.persist) scheduleSave(); else { clearTimeout(saveTimer); saveTimer = null; store.del(SAVE_KEY); toast('Saved session deleted from this browser.'); }
     });
 
     // filters
@@ -7631,6 +7632,6 @@
     window.__booted = true;                                                    // the page started: the start-up error banner stays out of the way from here
   }
 
-  window.__hopline = { state: state, openFindings: openFindings, refresh: refresh, afterGraphChange: afterGraphChange, navigate: navigate, drawHistogram: drawHistogram, timeX: timeX, analysis: analysis, autoExpand: autoExpand, importPack: importPack, undoLoad: undoLoad, traceExpand: traceExpand, traceMakeGroup: traceMakeGroup, traceExpandGroup: traceExpandGroup, traceStart: traceStart, traceHideIds: traceHideIds, hideIds: hideIds, showIds: showIds, setSel: setSel, selectAllVisible: selectAllVisible, setArrange: setArrange, fiatOf: fiatOf, openCtx: openCtx, lookupArkham: lookupArkham, renderStepBar: renderStepBar, stepClick: stepClick, get renderer() { return renderer; } };   // read by the end-to-end tests
+  window.__hopline = { state: state, openFindings: openFindings, refresh: refresh, afterGraphChange: afterGraphChange, navigate: navigate, drawHistogram: drawHistogram, timeX: timeX, analysis: analysis, autoExpand: autoExpand, importPack: importPack, undoLoad: undoLoad, traceExpand: traceExpand, traceMakeGroup: traceMakeGroup, traceExpandGroup: traceExpandGroup, traceStart: traceStart, traceHideIds: traceHideIds, hideIds: hideIds, showIds: showIds, setSel: setSel, selectAllVisible: selectAllVisible, setArrange: setArrange, fiatOf: fiatOf, openCtx: openCtx, lookupArkham: lookupArkham, renderStepBar: renderStepBar, stepClick: stepClick, get renderer() { return renderer; }, get savePending() { return saveTimer !== null; } };   // read by the end-to-end tests
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 }());

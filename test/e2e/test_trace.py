@@ -4,7 +4,7 @@ import json
 import pytest
 
 from conftest import ADDRESS, ADDR_TXS, COINBASE, NORMAL, OUTSPENDS, PAGE_URL, SPENDERS, shot
-from helpers import click_node, counts, idle, open_query, reset_to_start, settle, tick_all, tick_none, toast_text, xy
+from helpers import click_node, counts, idle, open_query, reset_to_start, autosaved, settle, tick_all, tick_none, toast_text, xy
 
 NORMAL_ID = "tx:" + NORMAL["txid"]
 BIG = max(range(len(NORMAL["vout"])), key=lambda i: NORMAL["vout"][i]["value"])
@@ -250,7 +250,7 @@ def test_the_trace_survives_a_reload_and_an_export(fpage, tmp_path):
     click_handle(fpage, NORMAL_ID, "right"); idle(fpage)
     click_handle(fpage, SMALL_ADDR, "right"); idle(fpage)
     want = {i: pos(fpage, i) for i in shown(fpage)}
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.click("#exportMenu summary")
     with fpage.expect_download() as dl:
         fpage.click("[data-export=json]")
@@ -505,7 +505,7 @@ def test_starting_points_hidden_vertices_and_positions_survive_a_reload(fpage):
     want = {i: pos(fpage, i) for i in shown(fpage)}
     seeds = sorted(fpage.evaluate("() => window.__hopline.state.trace.seeds"))
     assert len(seeds) == 2 and SMALL_ADDR not in want
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     fpage.click("#restoreYes"); fpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); settle(fpage)
     assert shown(fpage) == set(want) and {i: pos(fpage, i) for i in shown(fpage)} == want

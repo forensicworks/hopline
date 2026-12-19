@@ -6,7 +6,7 @@ import pytest
 
 from chains import IN, OUT, addr, coinjoin, consolidation, peel_chain, reuse_change, tid, tx, unclear_change
 from conftest import shot
-from helpers import click_node, idle, open_query, settle, show_findings, toast_text, xy
+from helpers import click_node, idle, open_query, autosaved, settle, show_findings, toast_text, xy
 
 AMBER = "#ff9f43"
 
@@ -193,7 +193,7 @@ def test_the_exclusion_survives_a_reload_of_the_saved_session(fpage, mock):
     consolidation(mock)
     open_query(fpage, tid(30))
     fpage.click("#inspBody button:has-text('Not the same owner')"); settle(fpage)
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     fpage.click("#restoreYes"); fpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); settle(fpage)
     assert an(fpage)["clusters"] == []

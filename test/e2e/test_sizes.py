@@ -4,7 +4,7 @@ import json
 import pytest
 
 from chains import peel_chain, tid
-from helpers import idle, open_query, settle
+from helpers import idle, open_query, autosaved, settle
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +71,7 @@ def test_the_size_buttons_override_auto_and_are_remembered(fpage, mock):
     size_by(fpage, "log")
     assert max(r for r, _ in sizes(fpage).values()) <= 16.01 and "compact scale" in legend(fpage), "compact even in the force layout"
     size_by(fpage, "area")
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     fpage.click("#restoreYes"); fpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); settle(fpage)
     assert fpage.evaluate("() => window.__hopline.state.sizeBy") == "area"

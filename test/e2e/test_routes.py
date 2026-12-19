@@ -6,7 +6,7 @@ import pytest
 
 from chains import OUT, addr, peel_chain, real_addr, tid, tx
 from conftest import shot
-from helpers import idle, open_query, settle
+from helpers import idle, open_query, autosaved, settle
 from test_assistant import capture, copied, evidence as assist_evidence, open_ai
 from test_every_name import load_json
 from test_report import evidence as report_evidence, make_report, verify as verify_report
@@ -494,7 +494,7 @@ def test_adding_a_wallet_with_a_huge_history_says_only_the_newest_are_loaded(tpa
 # ---- the reference is kept ---------------------------------------------------------------------------------------------------------------
 def test_the_reference_you_pick_is_kept_in_the_saved_session_and_in_an_export(tpage, mock, tmp_path):
     trace_case(tpage, mock)
-    tpage.select_option("#anFindings .refsel", "tx:" + tid(5)); settle(tpage); tpage.wait_for_timeout(1200)
+    tpage.select_option("#anFindings .refsel", "tx:" + tid(5)); settle(tpage); autosaved(tpage)
     saved = tpage.evaluate("() => localStorage.getItem('hopline.workspace.v1') || ''")
     assert re.search(r'"routeRef":\s*"tx:' + tid(5) + '"', saved), saved[:300]
     tpage.evaluate("() => { document.getElementById('exportMenu').open = true; }")

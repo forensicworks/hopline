@@ -7,7 +7,7 @@ import re
 import pytest
 
 from conftest import ADDRESS, NORMAL
-from helpers import idle, open_query, settle, toast_text
+from helpers import idle, open_query, autosaved, settle, toast_text
 
 BIG = max(range(len(NORMAL["vout"])), key=lambda i: NORMAL["vout"][i]["value"])
 BIG_ADDR = NORMAL["vout"][BIG]["scriptpubkey_address"]
@@ -128,7 +128,7 @@ def test_balances_are_in_the_exports_the_session_and_the_report(fpage, mock, tmp
     assert by["addr:" + BIG_ADDR][h.index("balance_sat")] == "", "empty where it was never read"
     html = export("report", "r.html").read_text(encoding="utf-8")
     assert "<th>Balance</th>" in html and "0.00050000 BTC" in html and "not read" in html and "as of 20" in html
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     fpage.click("#restoreYes"); fpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); settle(fpage)
     select(fpage, SMALL_ADDR)

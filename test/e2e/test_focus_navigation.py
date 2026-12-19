@@ -2,7 +2,7 @@
 import pytest
 
 from conftest import ADDRESS, ADDR_TXS, NORMAL, PAGE_URL, SPENDERS, shot
-from helpers import click_node, counts, idle, open_controls, open_query, toast_text, xy
+from helpers import click_node, counts, idle, open_controls, open_query, autosaved, toast_text, xy
 
 NORMAL_ID = "tx:" + NORMAL["txid"]
 SP0, SP1 = "tx:" + SPENDERS[0]["txid"], "tx:" + SPENDERS[1]["txid"]
@@ -200,7 +200,7 @@ def test_reload_offers_the_saved_session_and_keeps_the_focus(ctx, errors):
     p.goto(PAGE_URL); p.wait_for_function("window.__hopline && window.__hopline.renderer"); open_controls(p); p.click("#layoutSeg [data-layout=flow]")
     open_query(p, NORMAL["txid"])
     click_node(p, SP0, dbl=True); idle(p)
-    p.wait_for_timeout(1200)
+    autosaved(p)
     p.reload(); p.wait_for_function("window.__hopline && window.__hopline.renderer")
     assert p.is_visible("#restore"), "the hash in the URL does not bypass the saved session"
     p.click("#restoreYes"); p.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); idle(p)
