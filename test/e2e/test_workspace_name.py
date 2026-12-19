@@ -8,7 +8,7 @@ import re
 import pytest
 
 from chains import IN, OUT, tid, tx
-from helpers import idle, open_query, settle
+from helpers import idle, open_query, autosaved, settle
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +58,7 @@ def test_a_space_can_be_typed_in_the_name(tpage, mock):
 
 def test_the_name_is_saved_with_the_workspace_and_comes_back_with_it_but_is_not_in_the_report_or_a_link(tpage, mock, tmp_path):
     scene(tpage, mock); menu(tpage)
-    tpage.fill("#wsName", "client"); settle(tpage); tpage.wait_for_timeout(1200)
+    tpage.fill("#wsName", "client"); settle(tpage); autosaved(tpage)
     saved = tpage.evaluate("() => localStorage.getItem('hopline.workspace.v1') || ''")
     assert json.loads(saved)["view"]["name"] == "client", "the saved session carries it"
     _, p = saved_as(tpage, tmp_path, "[data-export=json]", "ws.json")

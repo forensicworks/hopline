@@ -4,7 +4,7 @@ import json
 import pytest
 
 from chains import IN, OUT, real_addr, tid, tx
-from helpers import click_node, idle, open_query, reset_to_start, settle, tick_all, tick_none, toast_text, xy
+from helpers import click_node, idle, open_query, reset_to_start, autosaved, settle, tick_all, tick_none, toast_text, xy
 from test_grouping import busy_wallet
 from test_trace import click_handle, handle, shown
 from test_wallet_panel import W, W_ID
@@ -255,7 +255,7 @@ def test_many_small_outputs_of_a_transaction_can_be_one_vertex(fpage, mock):
 def test_a_group_survives_a_reload_and_an_export_and_is_not_in_the_graph_data(fpage, mock, tmp_path):
     start(fpage, mock)
     group_exch(fpage)
-    fpage.wait_for_timeout(1100)                                              # the session is saved a moment after a change
+    autosaved(fpage)                                              # the session is saved a moment after a change
     fpage.click("#exportMenu summary")
     with fpage.expect_download() as dl:
         fpage.click("[data-export=json]")

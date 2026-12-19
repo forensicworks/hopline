@@ -6,7 +6,7 @@ import pytest
 
 from chains import tid
 from conftest import shot
-from helpers import settle
+from helpers import autosaved, settle
 from test_assistant import FAKE, capture, chat, copied, evidence, model_server, open_ai, set_model
 from test_pattern_flags import scene
 
@@ -228,7 +228,7 @@ def test_the_question_is_not_saved_with_the_workspace_or_written_to_the_activity
     secret = "Did client ZEBRA-4711 move the coins?"
     set_model(fpage); fpage.select_option("#aiTask", "ask")
     ask_local(fpage, secret, "see " + tid(10))
-    fpage.wait_for_timeout(1600)                                               # the session is saved a moment after a change
+    autosaved(fpage)                                               # the session is saved a moment after a change
     stored = fpage.evaluate("() => JSON.stringify(Object.assign({}, window.localStorage))")
     assert "ZEBRA-4711" not in stored and "hopline.workspace.v1" in stored
     fpage.evaluate("() => { document.getElementById('log').open = true; }")

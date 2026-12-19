@@ -5,7 +5,7 @@ import pytest
 
 from chains import peel_chain, tid
 from conftest import NORMAL
-from helpers import click_node, idle, open_controls, open_query, reset_is_offered, settle, toast_text, xy, layout_menu
+from helpers import click_node, idle, layout_menu, open_controls, open_query, reset_is_offered, autosaved, settle, toast_text, xy
 
 NORMAL_ID = "tx:" + NORMAL["txid"]
 BIG = max(range(len(NORMAL["vout"])), key=lambda i: NORMAL["vout"][i]["value"])
@@ -182,7 +182,7 @@ def test_re_layout_releases_a_dragged_vertex_in_a_time_arrangement(fpage, mock):
 def test_the_arrangement_is_saved_with_the_session(fpage, mock):
     ids = traced(fpage, mock, hops=3)
     arrange(fpage, "timeamount")
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     fpage.click("#restoreYes"); fpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); settle(fpage)
     assert fpage.evaluate("() => window.__hopline.state.arrange") == "timeamount" and fpage.input_value("#traceArrange") == "timeamount"
@@ -380,7 +380,7 @@ def test_the_focused_vertex_is_not_hidden_while_the_focus_view_is_on(fpage):
 def test_hidden_vertices_are_saved_with_the_session_and_the_export(fpage):
     two_wallets(fpage)
     fpage.click("#traceHide"); settle(fpage)
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     text = fpage.evaluate("() => HoplineIO.toJson(window.__hopline.state.graph, { view: { hidden: [...window.__hopline.state.hidden] } })")
     assert set(json.loads(text)["view"]["hidden"]) == {BIG_ADDR, SMALL_ADDR}
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
@@ -491,7 +491,7 @@ def test_timeline_plus_force_uses_proportional_sizes_under_auto_and_is_saved(fpa
     assert "compact scale" in fpage.inner_text("#legend").lower()
     arrange(fpage, "timeforce")
     assert "area proportional" in fpage.inner_text("#legend").lower(), "position says nothing about amounts here, so size does"
-    fpage.wait_for_timeout(1100)
+    autosaved(fpage)
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     fpage.click("#restoreYes"); fpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); settle(fpage)
     assert fpage.evaluate("() => window.__hopline.state.arrange") == "timeforce" and fpage.input_value("#traceArrange") == "timeforce"

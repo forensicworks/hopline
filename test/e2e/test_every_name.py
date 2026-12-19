@@ -99,6 +99,9 @@ def test_the_mark_is_kept_when_the_page_is_reloaded_and_goes_when_the_pack_is_sw
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     assert fpage.evaluate("(a) => (window.__hopline.state.packs[0] || {}).sanctions === true", SMALL_ADDR)
     fpage.evaluate("() => { document.getElementById('packSection').open = true; }")
+    # the built-in lists load a moment after the page does and the rows under them can move as they do; wait for that, and for the pack to show as on, before clicking (this test failed now and then on a busy machine; the cause was never seen, so this is a precaution)
+    fpage.wait_for_function("() => window.__hopline.state.shipped.every(p => !p.enabled || p.loaded || p.failed)")
+    fpage.wait_for_selector("#packList input[type=checkbox]:checked")
     fpage.uncheck("#packList input[type=checkbox]"); settle(fpage)
     assert not (known(fpage, SMALL_ADDR) or {}).get("sanctions")
 

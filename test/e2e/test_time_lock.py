@@ -2,7 +2,7 @@
 import pytest
 
 from chains import addr, peel_chain, tid
-from helpers import click_node, idle, open_query, settle, xy, layout_menu
+from helpers import click_node, idle, layout_menu, open_query, autosaved, settle, xy
 from test_arrange_select import arrange, drag, pos, traced
 
 TX = "tx:" + tid(11)
@@ -33,7 +33,7 @@ def test_a_session_saved_in_columns_comes_back_in_columns(tpage, mock):
     peel_chain(mock, 4)
     open_query(tpage, tid(10))
     arrange(tpage, "columns")
-    tpage.wait_for_timeout(1100)
+    autosaved(tpage)
     tpage.reload(); tpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     tpage.click("#restoreYes"); tpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); settle(tpage)
     assert tpage.evaluate("() => window.__hopline.state.arrange") == "columns" and tpage.input_value("#traceArrange") == "columns"

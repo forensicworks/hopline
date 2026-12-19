@@ -11,7 +11,7 @@ import threading
 import pytest
 
 from conftest import NORMAL, OUTSPENDS, PAGE_URL, ROOT, shot
-from helpers import click_node, counts, idle, open_controls, open_query, settle, toast_text, xy
+from helpers import click_node, counts, idle, open_controls, open_query, autosaved, settle, toast_text, xy
 
 NORMAL_ID = "tx:" + NORMAL["txid"]
 BIG = max(range(len(NORMAL["vout"])), key=lambda i: NORMAL["vout"][i]["value"])
@@ -140,7 +140,7 @@ def test_tags_survive_reload_export_and_import(fpage, tmp_path):
     rows = list(csv.reader(io.StringIO(c.read_text(encoding="utf-8-sig"), newline="")))
     row = next(r for r in rows[1:] if r[0] == BIG_ADDR)
     assert [row[rows[0].index(k)] for k in ("tag", "color", "shape")] == ["EXCH", "#abcdef", "hexagon"]
-    fpage.wait_for_timeout(1000)
+    autosaved(fpage)
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     fpage.click("#restoreYes"); fpage.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); idle(fpage)
     assert node(fpage, BIG_ADDR)["tag"] == "EXCH" and node(fpage, BIG_ADDR)["color"] == "#abcdef"

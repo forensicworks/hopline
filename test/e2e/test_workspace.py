@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from conftest import ADDRESS, ADDR_TXS, COINBASE, NORMAL, OPRETURN, OUTSPENDS, SPENDERS, shot
-from helpers import (canvas_has_ink, click_node, counts, idle, node_ids, open_controls, open_query, selected, set_slider, settle, toast_text, xy, layout_menu)
+from helpers import (canvas_has_ink, click_node, counts, idle, layout_menu, node_ids, open_controls, open_query, autosaved, selected, set_slider, settle, toast_text, xy)
 
 NORMAL_ID = "tx:" + NORMAL["txid"]
 
@@ -386,7 +386,7 @@ def test_session_is_saved_and_can_be_restored(ctx, errors):
     p.goto(PAGE_URL); p.wait_for_function("window.__hopline && window.__hopline.renderer"); open_controls(p); p.click("#layoutSeg [data-layout=flow]")
     open_query(p, NORMAL["txid"])
     click_node(p, "addr:" + NORMAL["vout"][0]["scriptpubkey_address"])
-    p.fill("#fLabel", "kept across reload"); p.wait_for_timeout(1200)       # autosave is debounced
+    p.fill("#fLabel", "kept across reload"); autosaved(p)       # autosave is debounced
     n = counts(p)["nodes"]
     p.reload(); p.wait_for_function("window.__hopline && window.__hopline.renderer")
     assert p.is_visible("#restore") and counts(p)["nodes"] == 0
@@ -420,7 +420,7 @@ def test_a_link_that_names_a_wallet_opens_it_even_when_a_session_is_saved(ctx, e
     COINBASE_ID = "tx:" + COINBASE["txid"]
     first = ctx.new_page(); first.on("pageerror", lambda e: errors.append(str(e)))
     first.goto(PAGE_URL); first.wait_for_function("window.__hopline && window.__hopline.renderer")
-    open_query(first, COINBASE["txid"]); first.wait_for_timeout(1200)                     # autosave is debounced
+    open_query(first, COINBASE["txid"]); autosaved(first)                     # autosave is debounced
     first.close()
     p = ctx.new_page(); p.on("pageerror", lambda e: errors.append(str(e)))
     p.goto(PAGE_URL + "?q=" + ADDRESS)
@@ -465,7 +465,7 @@ def test_rich_graph_screenshots(page):
 def test_session_saving_can_be_switched_off(page):
     page.click("summary:has-text('Privacy')")
     open_query(page, NORMAL["txid"])
-    page.wait_for_timeout(1100)
+    autosaved(page)
     assert page.evaluate("() => localStorage.getItem('hopline.workspace.v1') !== null")
     page.uncheck("#persist")
     assert page.evaluate("() => localStorage.getItem('hopline.workspace.v1')") is None

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from conftest import ADDRESS, NORMAL, PAGE_URL
-from helpers import counts, idle, open_query, settle
+from helpers import counts, idle, open_query, autosaved, settle
 from test_trace import click_handle, handle, shown
 
 NORMAL_ID = "tx:" + NORMAL["txid"]
@@ -133,7 +133,7 @@ def test_the_flow_arrangement_is_saved_with_the_session(ctx, errors):
     p = ctx.new_page(); p.on("pageerror", lambda e: errors.append(str(e)))
     p.goto(PAGE_URL); p.wait_for_function("window.__hopline && window.__hopline.renderer")
     build_scene(p)
-    p.select_option("#traceArrange", "flow"); settle(p); p.wait_for_timeout(1200)                  # autosave is debounced
+    p.select_option("#traceArrange", "flow"); settle(p); autosaved(p)                  # autosave is debounced
     p.reload(); p.wait_for_function("window.__hopline && window.__hopline.renderer")
     assert look(p)["layout"] == "trace" and look(p)["loaded"] == 0, "a reload starts clean until the session is restored"
     p.click("#restoreYes"); p.wait_for_function("() => window.__hopline.state.graph.nodes.size > 0"); idle(p); settle(p)
