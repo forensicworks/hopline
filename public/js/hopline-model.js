@@ -319,13 +319,19 @@
     return inOk && outOk;
   }
 
+  /** The habits of the wallet that made a transaction, from one Esplora transaction object: its version, its locktime and the sequence numbers its inputs use (distinct, sorted, at most four). */
+  function habitsOf(t) {
+    return { version: typeof t.version === 'number' ? t.version : null, locktime: typeof t.locktime === 'number' ? t.locktime : null,
+             seqs: (t.vin || []).map(function (v) { return v.sequence; }).filter(function (s, i, a) { return typeof s === 'number' && a.indexOf(s) === i; }).sort(function (x, y) { return x - y; }).slice(0, 4) };
+  }
+
   /** Ingest one Esplora transaction object. Safe to call repeatedly (idempotent). */
   Graph.prototype.addTx = function (t) {
     var txid = t.txid;
     var confirmed = !!(t.status && t.status.confirmed);
     var time = confirmed && t.status.block_time != null ? t.status.block_time : null;
     var isCoinbase = !!(t.vin && t.vin[0] && t.vin[0].is_coinbase);
-    var valueOut = t.vout.reduce(function (s, o) { return s + (o.value || 0); }, 0);
+    var valueOut = t.vout.reduce(function (s, o) { return s + (o.value || 0); }, 0), habits = habitsOf(t);
     var valueIn = isCoinbase ? null : t.vin.reduce(function (s, v) { return s + ((v.prevout && v.prevout.value) || 0); }, 0);
     var txId = ID.tx(txid);
     this.upsertNode({
@@ -335,8 +341,7 @@
       vsize: t.weight ? Math.ceil(t.weight / 4) : (t.size || null),
       nIn: t.vin.length, nOut: t.vout.length, valueIn: valueIn, valueOut: valueOut, coinbase: isCoinbase,
       // the habits of the wallet that made it (see HoplineAnalysis.fingerprint): version, locktime, the sequence numbers used, BIP 69 ordering
-      version: typeof t.version === 'number' ? t.version : null, locktime: typeof t.locktime === 'number' ? t.locktime : null,
-      seqs: t.vin.map(function (v) { return v.sequence; }).filter(function (s, i, a) { return typeof s === 'number' && a.indexOf(s) === i; }).sort(function (x, y) { return x - y; }).slice(0, 4),
+      version: habits.version, locktime: habits.locktime, seqs: habits.seqs,
       bip69: sortedBip69(t)
     });
 
@@ -615,5 +620,5 @@
     return g;
   };
 
-  return { Graph: Graph, ID: ID, decodeOpReturn: decodeOpReturn, OP_RETURN_PROTOCOLS: OP_RETURN_PROTOCOLS, protocolInfo: protocolInfo, dataLabel: dataLabel, dataOf: dataOf, decodeOmni: decodeOmni, omniAmount: omniAmount, OMNI_PROPERTIES: OMNI_PROPERTIES, mergeInto: mergeInto, balanceOf: balanceOf, balanceState: balanceState, historyRead: historyRead, historyOpen: historyOpen, txPartial: txPartial, spendingComplete: spendingComplete };
+  return { Graph: Graph, ID: ID, habitsOf: habitsOf, decodeOpReturn: decodeOpReturn, OP_RETURN_PROTOCOLS: OP_RETURN_PROTOCOLS, protocolInfo: protocolInfo, dataLabel: dataLabel, dataOf: dataOf, decodeOmni: decodeOmni, omniAmount: omniAmount, OMNI_PROPERTIES: OMNI_PROPERTIES, mergeInto: mergeInto, balanceOf: balanceOf, balanceState: balanceState, historyRead: historyRead, historyOpen: historyOpen, txPartial: txPartial, spendingComplete: spendingComplete };
 }));

@@ -390,12 +390,13 @@
     if (sharedStarts.length) cons.push('both groups descend from the same starting point (' + sharedStarts.join(', ') + '), so their similarity does not link two starting points');
     function view(g, list) {
       return { key: g.key, label: typeof cfg.label === 'function' ? cfg.label(g.key, g) : g.key, signed: g.signed, first: g.first, last: g.last, wallets: g.cluster ? g.cluster.size : 1, trails: unionTrails(list),
-               version: g.version, locktime: g.lock, sequence: g.sequence, shape: top2(g.shape), fee: g.fee, hoursUtc: g.hoursUtc, changes: g.changes, txids: list.slice(0, 8).map(function (f) { return f.txid; }) };
+               version: g.version, locktime: g.lock, sequence: g.sequence, shape: top2(g.shape), fee: g.fee, hoursUtc: g.hoursUtc, changes: g.changes, txids: list.slice(0, 8).map(function (f) { return f.txid; }),
+               heights: list.map(function (f) { return f.height; }).filter(function (h, i, a) { return typeof h === 'number' && a.indexOf(h) === i; }).sort(function (x, y) { return x - y; }).slice(0, 200) };
     }
     return { groups: [view(ga, lists.a), view(gb, lists.b)], pairs: pairs, expected: expected,
              habits: { rows: c.rows, combination: c.combination, canvasTransactions: allTally.n, minBase: cfg.minBase, agree: c.agree, agreeCommon: c.agreeCommon, hoursOverlap: c.hoursOverlap, changeMatches: changeMatches(ga, gb) },
              startingPoints: { a: ta, b: tb, shared: sharedStarts, linksTwoTrails: ta.length > 0 && tb.length > 0 && sharedStarts.length === 0 }, considerations: cons };
   }
 
-  return { build: build, compareGroups: compareGroups, groupOf: groupOf, canvasTally: canvasTally, baseText: baseText, comboText: comboText, DEFAULTS: DEFAULTS, NOTES: NOTES };
+  return { build: build, compareGroups: compareGroups, groupOf: groupOf, canvasTally: canvasTally, newTally: newTally, addToTally: addToTally, baseOf: baseOf, comboKey: comboKey, baseText: baseText, comboText: comboText, DEFAULTS: DEFAULTS, NOTES: NOTES };
 }));
