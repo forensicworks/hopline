@@ -495,3 +495,107 @@ test('base: a transaction that merges several owners or has a different habit is
   const c = run(g).habits.compare[0];
   assert.deepEqual(rowOf(c, 'version').base, { n: 10, k: 0 }, 'ten ordinary transactions, none with these habits; the coinbase is not counted');
 });
+
+// ---- describe: the words of a comparison, the same for the card on screen and for the report -------------------------------------------------------------------------------------------
+const describeOf = (g, a, b, o, opts) => TM.describe(compareOf(g, a, b, opts), Object.assign({ time: (t, withTime) => (withTime === false ? 'D' : 'T') + t, name: (x) => 'G:' + x.key.slice(9, 11), short: (t) => t.slice(-2), starts: (l) => l.join('+') }, o));
+const scene = () => {
+  const txs = [];
+  [1, 2, 3].forEach((n) => txs.push(signed(n, 'aa', n * 600)));
+  [4, 5, 6].forEach((n) => txs.push(signed(n, 'bb', (n - 3) * 600)));
+  const g = build(txs);
+  seen(g, 1, T0 + 520); seen(g, 4, T0 + 578);
+  return g;
+};
+
+test('describe: the title, the four facts, the pair with its gap, and the habits, in the words of the formatters it was given', () => {
+  const w = describeOf(scene(), 'aa', 'bb');
+  assert.equal(w.error, undefined);
+  assert.equal(w.title, 'G:aa  vs  G:bb');
+  assert.equal(w.intro, 'Two groups side by side: a similarity or a coincidence to weigh, not a finding.');
+  assert.deepEqual(w.facts.map((f) => f[0]), ['Signed transactions', 'Starting points', 'Expected by chance', 'Pairs close in time']);
+  assert.equal(w.facts[0][1], '3 and 3 (D' + (T0 + 600) + ' to D' + (T0 + 1800) + ' and D' + (T0 + 600) + ' to D' + (T0 + 1800) + ')');
+  assert.equal(w.facts[1][1], 'none given');
+  assert.match(w.facts[2][1], /^about .* first seen within 120 s if their transactions were spread at random \(activity comes in bursts, so the real chance is higher\)$/);
+  assert.equal(w.facts[3][1], '1');
+  assert.deepEqual(w.pairs, [{ txids: [tid(1), tid(4)], text: '01 \u2194 04 \u00B7 first seen within 120 s', why: 'first seen within 120 s', gap: '58 s', considerations: [] }]);
+  assert.equal(w.pairsMore, 0);
+  assert.ok(w.habits.some((t) => /^version: v2 \/ v2 \u2014 same \(what most wallets do\)/.test(t)), w.habits.join(' | '));
+  assert.ok(w.habits.some((t) => /^shape: 1in\/1out \/ 1in\/1out \u2014 same/.test(t)));
+  assert.match(w.combination, /^all three together: .* \u2014 same/);
+  assert.deepEqual(w.changes, []);
+  assert.equal(w.chainNote, '');
+});
+
+test('describe: the starting points are told as on screen: shared, linking two, or none', () => {
+  const g = scene(), trails = new Map([[ID.tx(tid(1)), ['S1']], [ID.tx(tid(4)), ['S2']]]);
+  assert.equal(describeOf(g, 'aa', 'bb', null, { trails }).facts[1][1], 'from S1 and from S2: this links two starting points');
+  const same = new Map([[ID.tx(tid(1)), ['S1']], [ID.tx(tid(4)), ['S1']]]);
+  assert.equal(describeOf(g, 'aa', 'bb', null, { trails: same }).facts[1][1], 'both descend from S1: a similarity between them does not link two starting points');
+});
+
+test('describe: what the chain sample adds is put at the end of a habit line the two groups share, and the note is passed on', () => {
+  const w = describeOf(scene(), 'aa', 'bb', { chainBit: (feature, value) => ' \u00B7 CHAIN(' + feature + '=' + value + ')', chainNote: 'Sample: ok.' });
+  assert.ok(w.habits.some((t) => /^version: v2 \/ v2 .* \u00B7 CHAIN\(version=v2\)$/.test(t)), w.habits.join(' | '));
+  assert.ok(w.habits.every((t) => /\u2014 same/.test(t) === /CHAIN\(/.test(t)), 'only a habit that is the same gets a chain share');
+  assert.match(w.combination, / \u00B7 CHAIN\(combo=/);
+  assert.equal(w.chainNote, 'Sample: ok.');
+});
+
+test('describe: a habit that differs, is mixed or is not known says so and gets no chain share', () => {
+  const txs = [signed(1, 'aa', 600, { version: 1 }), signed(2, 'aa', 1200, { version: 1 }), signed(3, 'aa', 1800, { version: 1 }), signed(4, 'bb', 600), signed(5, 'bb', 1200), signed(6, 'bb', 1800)];
+  const w = describeOf(build(txs), 'aa', 'bb', { chainBit: () => ' \u00B7 CHAIN' });
+  const version = w.habits.find((t) => /^version:/.test(t));
+  assert.equal(version, 'version: v1 / v2 \u2014 different');
+  assert.match(w.combination, /\u2014 different$/);
+});
+
+test('describe: only the first pairs are written out and the rest are counted', () => {
+  const txs = [];
+  for (let i = 1; i <= 4; i++) txs.push(signed(i, 'aa', i * 10));
+  for (let i = 5; i <= 8; i++) txs.push(signed(i, 'bb', (i - 4) * 10 + 5));
+  const g = build(txs);
+  for (let i = 1; i <= 4; i++) { seen(g, i, T0 + i * 10); seen(g, i + 4, T0 + i * 10 + 5); }
+  const all = describeOf(g, 'aa', 'bb'), few = describeOf(g, 'aa', 'bb', { maxPairs: 3 });
+  assert.deepEqual([all.pairs.length, all.pairsMore], [10, 6], 'ten are written out by default; every one of the four against the four is a pair (all inside 120 s)');
+  assert.equal(few.pairs.length, 3); assert.equal(few.pairsMore, 13);
+  assert.equal(describeOf(g, 'aa', 'bb').facts[3][1], '16');
+});
+
+test('describe: an error stays an error, and what comes out is text and numbers that survive JSON', () => {
+  assert.deepEqual(TM.describe({ error: 'Both belong to one group.' }, {}), { error: 'Both belong to one group.' });
+  assert.deepEqual(TM.describe(null), { error: 'There is no comparison.' });
+  const w = describeOf(scene(), 'aa', 'bb');
+  assert.deepEqual(JSON.parse(JSON.stringify(w)), w);
+});
+
+test('describe: with no formatters given it still gives words (the keys and plain numbers)', () => {
+  const w = TM.describe(compareOf(scene(), 'aa', 'bb'));
+  assert.equal(w.title, ID.addr(adr('aa')) + '  vs  ' + ID.addr(adr('bb')));
+  assert.equal(w.pairs[0].gap, '58 s');
+});
+
+test('trailsWithout: a hidden starting point is dropped from every trail, a trail with none left goes, and nothing hidden gives the same map', () => {
+  const trails = new Map([['tx:1', ['S1', 'S2']], ['tx:2', ['S2']], ['tx:3', ['S1']]]);
+  const out = TM.trailsWithout(trails, new Set(['S2']));
+  assert.deepEqual(Array.from(out.entries()), [['tx:1', ['S1']], ['tx:3', ['S1']]]);
+  assert.deepEqual(Array.from(trails.get('tx:1')), ['S1', 'S2'], 'the original is not changed');
+  assert.equal(TM.trailsWithout(trails, null), trails); assert.equal(TM.trailsWithout(trails, new Set()), trails);
+  assert.equal(TM.trailsWithout(null, new Set(['S1'])), null); assert.equal(TM.trailsWithout(undefined, null), null);
+});
+
+test('trailsWithout: a comparison made with the trimmed trails names no hidden starting point', () => {
+  const g = scene(), trails = new Map([[ID.tx(tid(1)), ['S1', 'HIDDEN']], [ID.tx(tid(4)), ['S2']]]);
+  const text = JSON.stringify(describeOf(g, 'aa', 'bb', null, { trails: TM.trailsWithout(trails, new Set(['HIDDEN'])) }));
+  assert.ok(!/HIDDEN/.test(text) && /S1/.test(text) && /S2/.test(text));
+  assert.ok(/HIDDEN/.test(JSON.stringify(describeOf(g, 'aa', 'bb', null, { trails }))), 'and without the trimming it would');
+});
+
+test('describe: a change of habit both groups made is told with the windows each made it in, and whether the windows meet', () => {
+  const mk = (who, base, shift, versions) => versions.map((v, i) => signed(base + i, who, i * 1000 + shift, { version: v }));
+  const meet = describeOf(build(mk('aa', 1, 0, [1, 1, 1, 2, 2, 2]).concat(mk('bb', 11, 400, [1, 1, 1, 2, 2, 2]))), 'aa', 'bb');
+  assert.deepEqual(meet.changes, ['Both changed version v1 \u2192 v2 (one between T' + (T0 + 2000) + ' and T' + (T0 + 3000) + ', the other between T' + (T0 + 2400) + ' and T' + (T0 + 3400) + '; the windows overlap)']);
+  const apart = describeOf(build(mk('aa', 1, 0, [1, 1, 1, 2, 2, 2]).concat(mk('bb', 11, 90000, [1, 1, 1, 2, 2, 2]))), 'aa', 'bb');
+  assert.equal(apart.changes.length, 1);
+  assert.match(apart.changes[0], /; the windows do not overlap\)$/);
+  assert.deepEqual(describeOf(scene(), 'aa', 'bb').changes, [], 'no change in common, none told');
+});

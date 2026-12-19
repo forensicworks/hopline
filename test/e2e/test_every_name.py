@@ -99,10 +99,12 @@ def test_the_mark_is_kept_when_the_page_is_reloaded_and_goes_when_the_pack_is_sw
     fpage.reload(); fpage.wait_for_function("window.__hopline && window.__hopline.renderer")
     assert fpage.evaluate("(a) => (window.__hopline.state.packs[0] || {}).sanctions === true", SMALL_ADDR)
     fpage.evaluate("() => { document.getElementById('packSection').open = true; }")
-    # the built-in lists load a moment after the page does and the rows under them can move as they do; wait for that, and for the pack to show as on, before clicking (this test failed now and then on a busy machine; the cause was never seen, so this is a precaution)
+    # The built-in lists load a moment after the page does and the rows can move as they do. The pack is switched off from inside the page: this test is about the mark going with the pack, not about where
+    # the pointer lands (it failed now and then in the whole-suite run with "clicking the checkbox did not change its state", which was never reproduced alone or in 144 repeats under load).
     fpage.wait_for_function("() => window.__hopline.state.shipped.every(p => !p.enabled || p.loaded || p.failed)")
     fpage.wait_for_selector("#packList input[type=checkbox]:checked")
-    fpage.uncheck("#packList input[type=checkbox]"); settle(fpage)
+    fpage.evaluate("() => document.querySelector('#packList input[type=checkbox]').click()")
+    fpage.wait_for_function("() => window.__hopline.state.packs[0].enabled === false"); settle(fpage)
     assert not (known(fpage, SMALL_ADDR) or {}).get("sanctions")
 
 

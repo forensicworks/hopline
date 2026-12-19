@@ -538,3 +538,69 @@ test('report: what the evidence supports is absent from an empty report and has 
   const only = RP.ledger(modelOf(g, {}));
   assert.deepEqual(only.map((l) => l.level), ['chain'], 'a plain transaction is only read from the chain');
 });
+
+// ---- the section "Similarities to weigh, not findings": group comparisons of the session, in the words of the card on screen ----------------------------------------------------------
+const compareWords = (over) => Object.assign({
+  title: 'THREAT one (aa1111\u2026aa1111)  vs  bb2222\u2026bb2222', intro: 'Two groups side by side: a similarity or a coincidence to weigh, not a finding.',
+  facts: [['Signed transactions', '3 and 3 (2023-11-15 to 2023-11-15 and 2023-11-15 to 2023-11-15)'], ['Starting points', 'none given'], ['Expected by chance', 'about 0.04 first seen within 120 s if their transactions were spread at random (activity comes in bursts, so the real chance is higher)'], ['Pairs close in time', '1']],
+  pairs: [{ txids: [tid(1), tid(4)], text: '010101\u2026010101 \u2194 040404\u2026040404 \u00B7 first seen within 120 s', why: 'first seen within 120 s', gap: '58 s', considerations: ['the first-seen times come from different services (A: one; B: two)'] }], pairsMore: 0,
+  habits: ['version: v2 / v2 \u2014 same (what most wallets do) \u00B7 9 of 10 other transactions on this canvas do the same (90%)', 'shape: 1in/1out / 1in/1out \u2014 same'], combination: 'all three together: v2 \u00B7 locktime none \u00B7 sequence fffffffd \u2014 same', changes: [],
+  considerations: ['the group of 0a0a has only 2 signed transactions (fewer than 3), so its habits are thin'], chainNote: 'Sample: 1,200 transactions from blocks 700,000. A sample of whole blocks, a measurement and not a score.'
+}, over);
+const compareItem = (over) => Object.assign({ words: compareWords(), groups: [{ key: 'addr:' + BECH, label: 'THREAT one', signed: 3, first: 1, last: 2, wallets: 2, trails: [] }, { key: 'addr:bc1qother', label: '', signed: 3, first: 1, last: 2, wallets: 1, trails: [] }], pairs: [], pairCount: 1 }, over);
+const comparisonsOf = (items, off) => ({ items, off: off || 0 });
+
+test('comparisons: a section that says what it is, with the groups in full, the facts, the pair with full ids, the habits and what limits them', async () => {
+  const r = await RP.build(modelOf(sample(), { comparisons: comparisonsOf([compareItem()]) })), h = r.html;
+  assert.match(h, /<h2>Similarities to weigh, not findings<\/h2>/);
+  assert.match(h, /A similarity is not a link/); assert.match(h, /Nothing here says who controls either group/);
+  assert.match(h, /<h3>THREAT one \(aa1111\u2026aa1111\)  vs  bb2222\u2026bb2222<\/h3>/);
+  assert.match(h, /<th>Group A<\/th><td><code>addr:bc1qm34lsc65zpw79lxes69zkqmk6ee3ewf0j77s3h<\/code> THREAT one <span class="hint">\u00B7 2 wallets<\/span><\/td>/);
+  assert.match(h, /<th>Group B<\/th><td><code>addr:bc1qother<\/code> <span class="hint">\u00B7 1 wallet<\/span>/);
+  assert.match(h, /<th>Signed transactions<\/th><td>3 and 3 \(/); assert.match(h, /<th>Pairs close in time<\/th><td>1<\/td>/);
+  assert.match(h, /activity comes in bursts, so the real chance is higher/);
+  assert.ok(h.includes('<code>' + tid(1) + '</code> \u2194 <code>' + tid(4) + '</code> \u00B7 first seen within 120 s \u00B7 58 s'), 'the pair is named with the whole of both ids');
+  assert.match(h, /the first-seen times come from different services \(A: one; B: two\)/);
+  assert.match(h, /<h4>Habits<\/h4><ul><li>version: v2 \/ v2 \u2014 same \(what most wallets do\) \u00B7 9 of 10 other transactions on this canvas do the same \(90%\)<\/li>/);
+  assert.match(h, /<li>all three together: v2/); assert.match(h, /its habits are thin/); assert.match(h, /A sample of whole blocks, a measurement and not a score/);
+  assert.match(h, /<li><b>Group comparisons<\/b> are the analyst's own choice of two groups/);
+  assert.ok(h.indexOf('Similarities to weigh') < h.indexOf('<h2>Method and limits</h2>') && h.indexOf('<h2>Method and limits</h2>') < h.indexOf('<h2>Integrity</h2>'));
+});
+
+test('comparisons: no section and no limits line when there are none, or when the only one could not be made', async () => {
+  for (const c of [undefined, comparisonsOf([]), comparisonsOf([{ words: { error: 'x' } }]), comparisonsOf([], 2)]) {
+    const h = (await RP.build(modelOf(sample(), { comparisons: c }))).html;
+    assert.ok(!/Similarities to weigh/.test(h) && !/Group comparisons<\/b>/.test(h), JSON.stringify(c));
+  }
+});
+
+test('comparisons: how many others were left out is said, in the singular and the plural', async () => {
+  const one = (await RP.build(modelOf(sample(), { comparisons: comparisonsOf([compareItem()], 1) }))).html, two = (await RP.build(modelOf(sample(), { comparisons: comparisonsOf([compareItem()], 2) }))).html;
+  assert.match(one, /1 other comparison made in this session is not here: a wallet or a transaction of it is hidden or not on screen\./);
+  assert.match(two, /2 other comparisons made in this session are not here: a wallet or a transaction of them is hidden or not on screen\./);
+  assert.ok(!/other comparison/.test((await RP.build(modelOf(sample(), { comparisons: comparisonsOf([compareItem()]) }))).html));
+});
+
+test('comparisons: a label or a sentence that carries markup is written as text, everywhere it appears', async () => {
+  const evil = '<img src=x onerror=window.__pwned=1>';
+  const w = compareWords({ title: evil + ' vs b', facts: [[evil, evil]], pairs: [{ txids: [evil, '"><script>1</script>'], text: evil, why: evil, gap: evil, considerations: [evil] }], habits: [evil], combination: evil, changes: [evil], considerations: [evil], chainNote: evil });
+  const item = compareItem({ words: w, groups: [{ key: evil, label: evil, signed: 1, wallets: 1 }, { key: 'k', label: '', signed: 1, wallets: 1 }] });
+  const h = (await RP.build(modelOf(sample(), { comparisons: comparisonsOf([item]) }))).html, section = h.slice(h.indexOf('Similarities to weigh'), h.indexOf('<h2>Method and limits</h2>'));
+  assert.ok(section.length > 500 && !/<img|<script/i.test(section), section.slice(0, 400));
+  assert.ok((section.match(/&lt;img src=x onerror=window\.__pwned=1&gt;/g) || []).length >= 10);
+});
+
+test('comparisons: more than ten pairs are counted, and the embedded data has them all', async () => {
+  const h = (await RP.build(modelOf(sample(), { comparisons: comparisonsOf([compareItem({ words: compareWords({ pairsMore: 6 }) })]) }))).html;
+  assert.match(h, /<p class="hint">\u2026 and 6 more \(the embedded data has them all\)\.<\/p>/);
+});
+
+test('comparisons: what is in the embedded evidence is covered by the stated hash, and a changed number changes it', async () => {
+  const mk = (n) => { const m = modelOf(sample(), { comparisons: comparisonsOf([compareItem()]) }); m.evidence.evidence.comparisons = { items: [compareItem({ pairCount: n })], leftOut: 0 }; return m; };
+  const r = await RP.build(mk(1)), block = r.html.match(/<script type="application\/json" id="hopline-evidence">(.*?)<\/script>/s)[1];
+  assert.equal(sha(block), r.hash); assert.equal(JSON.parse(block).evidence.comparisons.items[0].pairCount, 1);
+  assert.equal(sha(r.html.replace(r.docHash, RP.ZERO)), r.docHash);
+  assert.notEqual((await RP.build(mk(2))).hash, r.hash, 'the numbers behind the section are part of what is hashed');
+  const edited = r.html.replace('A similarity is not a link', 'A similarity is a link');
+  assert.notEqual(sha(edited.replace(r.docHash, RP.ZERO)), r.docHash, 'a word changed in the readable section no longer matches the document hash');
+});
