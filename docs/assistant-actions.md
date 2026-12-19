@@ -2,7 +2,7 @@
 
 Status: **a plan, agreed in outline (the open questions are answered below).** It follows `docs/evidence-timing-and-habits.md` (step 1 and its tuning, built and live). Step 4, bounded runs, is at the end and is not part of this.
 
-**Built so far:** PR A, the function and the button by hand (2026-11-19): `HoplineTiming.compareGroups` and `groupOf`, *Compare these two groups* for two selected vertices, the card and the *Group comparisons* group in the Findings, and the starting points named with their tag and label in the evidence. **PR B, the model's actions and the checklist** (2026-11-20): the strict parser and the checks (`parseActions`, `validateActions`, `actionText` in `hopline-assist.js`), the setting *Let the model propose actions* (off by default), the task *Next steps*, the checklist with Apply and Apply all, and the `actions` command and `--actions` flag of the command-line tool. `suggest` was not in it. **PR C, suggested notes marked as the model's** (2026-12-19): the action `suggest` (`id`, `note` of up to 300 characters, `why`), the suggestion kept apart on the vertex (`Graph.suggestNote`, `keepSuggestion`, `dropSuggestion`, `markNoteMine`), *Keep as my note* and *Discard* in the details and in the checklist row, the LLM mark `noteBy` through the JSON file, the nodes CSV, GraphML, the report, the IDs link and the evidence for the assistant (see `docs/interface.md`). Still to build: hiding vertices and following several hops as actions, and step 4.
+**Built so far:** PR A, the function and the button by hand (2026-11-19): `HoplineTiming.compareGroups` and `groupOf`, *Compare these two groups* for two selected vertices, the card and the *Group comparisons* group in the Findings, and the starting points named with their tag and label in the evidence. **PR B, the model's actions and the checklist** (2026-11-20): the strict parser and the checks (`parseActions`, `validateActions`, `actionText` in `hopline-assist.js`), the setting *Let the model propose actions* (off by default), the task *Next steps*, the checklist with Apply and Apply all, and the `actions` command and `--actions` flag of the command-line tool. `suggest` was not in it. **PR C, suggested notes marked as the model's** (2026-12-19): the action `suggest` (`id`, `note` of up to 300 characters, `why`), the suggestion kept apart on the vertex (`Graph.suggestNote`, `keepSuggestion`, `dropSuggestion`, `markNoteMine`), *Keep as my note* and *Discard* in the details and in the checklist row, the LLM mark `noteBy` through the JSON file, the nodes CSV, GraphML, the report, the IDs link and the evidence for the assistant (see `docs/interface.md`). **PR D, hide and several steps** (2026-12-19): the action `hide` (`ids`: up to 20 that are on the canvas; it takes them off the canvas and out of a report, they stay loaded, and Undo brings them back) and the optional field `hops` (1 to 5) of `follow`, which runs the walk of *Follow further* under its limits. Still to build: step 4.
 
 ## Why
 
@@ -19,7 +19,8 @@ Today the assistant only reads: it is given the evidence, it answers in words, a
 | `select` | selects the given transactions or wallets | no | `selectIds` |
 | `ring` | rings them on the canvas, as hovering a chip does | no | the existing hover preview |
 | `load` | loads a transaction or a wallet by its id | yes: to the data source already chosen (mempool.space or your own Esplora), as any load | `run(...)`, so it counts against the request limit and has Undo |
-| `follow` | follows a vertex forward or backward | yes, the same data source | `expandNode` |
+| `follow` | follows a vertex forward or backward; with `hops` (a whole number from 1 to 5, only when one step is not enough) several transactions deep | yes, the same data source | `expandNode` for one step; for several, `autoExpand`, the walk of *Follow further*, with its limits (up to 150 requests for each such row; the checklist says so before Apply all) |
+| `hide` | takes up to 20 vertices that are on the canvas off the canvas and out of a report | no | `hideIds`: nothing is deleted, the vertices stay loaded, one Undo step brings them back; the row follows the canvas (after an Undo it can be pressed again); the focused vertex is never hidden |
 | `compare` | compares two signing groups: the pairs between them, the gaps between first-seen times already recorded, whether the habits match, and how many pairs to expect by chance | no | a new deterministic function (below) |
 | `suggest` | puts a short note (up to 300 characters) on a vertex that is on the canvas, **marked as an assistant suggestion** | no | stored apart from the analyst's own label, tag and note (`nodes[].suggestion`); one press (*Keep as my note*) puts its words in your note, which then keeps the **LLM** mark (below) |
 
@@ -79,7 +80,7 @@ It is also reachable by hand: select two wallets of two groups and a button in t
 1. Rows are not ticked in advance: each is applied by its own button or by **Apply all**.
 2. The setting is off by default for the first release.
 3. At most 8 actions per answer.
-4. `suggest` is the only action that writes anything, and it writes in its own field.
+4. `suggest` is the only action that writes anything, and it writes in its own field. `hide` changes only what is drawn and what a report holds, and Undo restores it.
 5. `compare` is the first action to build, because it is the most useful and has no network cost.
 
 ## The three open questions, answered

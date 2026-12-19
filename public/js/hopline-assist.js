@@ -656,8 +656,8 @@
 
   // ---- actions the model may propose: read strictly, checked against the workspace, and worded by Hopline ----------------------------------
   // The model only proposes. Nothing here runs anything: the page shows each action as a row, and a person presses Apply.
-  var MAX_ACTIONS = 8, MAX_WHY = 200, MAX_IDS = 20, MAX_NOTE = 300;               // MAX_NOTE is the longest note a model may suggest (the model of the page keeps the same number)
-  var ACTION_NAMES = ['select', 'ring', 'load', 'follow', 'compare', 'suggest'];                   // there is no action that asks a third party anything
+  var MAX_ACTIONS = 8, MAX_WHY = 200, MAX_IDS = 20, MAX_NOTE = 300, MAX_HOPS = 5;               // MAX_NOTE is the longest note a model may suggest (the model of the page keeps the same number)
+  var ACTION_NAMES = ['select', 'ring', 'load', 'follow', 'compare', 'suggest', 'hide'];                   // there is no action that asks a third party anything
   var RE_ID_TXID = /^[0-9a-f]{64}$/, RE_ID_ADDR = /^(?:bc1[0-9a-z]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/;
   function normId(id) { id = typeof id === 'string' ? id.trim() : ''; return /^[0-9a-fA-F]{64}$/.test(id) ? id.toLowerCase() : id; }
   function wellFormed(id) { return RE_ID_TXID.test(id) || RE_ID_ADDR.test(id); }
@@ -675,7 +675,8 @@
     if (a.action === 'select') return 'Select ' + countKinds(a.ids);
     if (a.action === 'ring') return 'Ring ' + countKinds(a.ids) + ' on the canvas';
     if (a.action === 'load') return 'Load ' + describe(a.id);
-    if (a.action === 'follow') return 'Follow ' + describe(a.id) + ' ' + a.direction;
+    if (a.action === 'follow') return 'Follow ' + describe(a.id) + ' ' + a.direction + (a.hops > 1 ? ', up to ' + a.hops + ' steps' : '');
+    if (a.action === 'hide') return 'Hide ' + countKinds(a.ids) + ' from the canvas';
     if (a.action === 'compare') return 'Compare the signing groups of ' + describe(a.groups[0]) + ' and ' + describe(a.groups[1]);
     if (a.action === 'suggest') return 'Suggest a note for ' + describe(a.id);
     return '';
@@ -690,7 +691,7 @@
     if (!why) return { error: name + ' has no reason' };
     if (why.length > MAX_WHY) return { error: name + ': the reason is longer than ' + MAX_WHY + ' characters' };
     var a = { action: name, why: plainText(why, MAX_WHY) };
-    if (name === 'select' || name === 'ring') {
+    if (name === 'select' || name === 'ring' || name === 'hide') {
       if (!Array.isArray(x.ids) || !x.ids.length) return { error: name + ' needs a list of ids' };
       if (x.ids.length > MAX_IDS) return { error: name + ': more than ' + MAX_IDS + ' ids' };
       var ids = x.ids.map(normId);
@@ -704,6 +705,10 @@
       if (!RE_ID_TXID.test(a.id)) return { error: 'follow: the id is not a transaction id (a wallet is loaded with load)' };
       if (x.direction !== 'forward' && x.direction !== 'backward') return { error: 'follow: the direction is neither forward nor backward' };
       a.direction = x.direction;
+      if (x.hops !== undefined && x.hops !== null) {                                 // how many transactions deep: one is the plain follow, and a model may ask for a few more but not for a crawl
+        if (typeof x.hops !== 'number' || x.hops !== Math.floor(x.hops) || x.hops < 1 || x.hops > MAX_HOPS) return { error: 'follow: hops must be a whole number from 1 to ' + MAX_HOPS };
+        if (x.hops > 1) a.hops = x.hops;
+      }
     } else if (name === 'compare') {
       if (!Array.isArray(x.groups) || x.groups.length !== 2) return { error: 'compare needs exactly two ids' };
       a.groups = x.groups.map(normId);
@@ -778,7 +783,7 @@
     }
     parsed.actions.forEach(function (a) {
       var reason = '', c = { n: a.n, action: a.action, why: a.why };
-      if (a.action === 'select' || a.action === 'ring') {
+      if (a.action === 'select' || a.action === 'ring' || a.action === 'hide') {
         var good = [], bad = [];
         a.ids.forEach(function (id) { var r = why(id, true); if (r) bad.push(r); else good.push(id); });
         if (!good.length) reason = a.action + ': ' + bad[0] + (bad.length > 1 ? ' (and ' + (bad.length - 1) + ' more)' : '');
@@ -789,7 +794,7 @@
         else c.id = a.id;
       } else if (a.action === 'follow') {
         reason = why(a.id, true);
-        if (reason) reason = 'follow: ' + reason; else { c.id = a.id; c.direction = a.direction; }
+        if (reason) reason = 'follow: ' + reason; else { c.id = a.id; c.direction = a.direction; if (a.hops) c.hops = a.hops; }
       } else if (a.action === 'compare') {
         var r0 = why(a.groups[0], true) || why(a.groups[1], true), g0 = !r0 && ctx.groupOf(a.groups[0]), g1 = !r0 && ctx.groupOf(a.groups[1]);
         if (r0) reason = 'compare: ' + r0;
@@ -804,7 +809,7 @@
       }
       if (!reason) {
         c.text = actionText(c);
-        var key = c.action + '|' + JSON.stringify(c.ids || c.id || c.groups) + '|' + (c.direction || '');
+        var key = c.action + '|' + JSON.stringify(c.ids || c.id || c.groups) + '|' + (c.direction || '') + '|' + (c.hops || '');
         if (seen.has(key)) reason = c.action + ' repeats an earlier action';
         seen.add(key);
       }
@@ -816,7 +821,7 @@
       var sel = { n: already[0].n, action: 'select', why: already[0].why, ids: keep, converted: k,
                   note: 'The model asked to load ' + (k === 1 ? 'this one' : 'these ' + k) + ', but ' + (k === 1 ? 'it is' : 'they are') + ' already loaded, so this selects ' + (k === 1 ? 'it' : 'them') + '.' };
       sel.text = actionText(sel);
-      var skey = 'select|' + JSON.stringify(keep) + '|';
+      var skey = 'select|' + JSON.stringify(keep) + '||';
       if (seen.has(skey)) out.dropped.push({ n: sel.n, reason: 'load: ' + (k === 1 ? 'it is' : 'they are') + ' already loaded, and the same selection is already proposed' });
       else { seen.add(skey); out.actions.push(sel); }
     }
@@ -829,7 +834,8 @@
   var ACTIONS_TEXT = 'ACTIONS (optional): after your answer you may propose up to ' + MAX_ACTIONS + ' next steps. The investigator sees what each one does and decides whether to apply it. '
     + 'Put them in ONE fenced JSON block at the very end, in this form: ```json\n{"actions":[{"action":"follow","id":"<transaction id>","direction":"forward","why":"<one sentence>"}]}\n```. '
     + 'The actions are: select and ring (each takes "ids", a list of up to ' + MAX_IDS + ' ids that are on the canvas; ring points at them), '
-    + 'follow (id: a loaded transaction id; direction: "forward" loads what spent its outputs, "backward" what paid its inputs), '
+    + 'follow (id: a loaded transaction id; direction: "forward" loads what spent its outputs, "backward" what paid its inputs; hops: optional, from 1 to ' + MAX_HOPS + ', how many transactions deep, only when one step is not enough and the evidence shows the trail continuing), '
+    + 'hide (ids: up to ' + MAX_IDS + ' ids that are on the canvas; it takes them off the canvas and out of a report until the investigator shows them again, nothing is deleted: propose it only for clutter, never for a vertex the evidence flags, names or traces), '
     + 'load (id: a transaction id or address that is NOT loaded yet, such as the notLoadedTransaction of an open end row), '
     + 'compare (groups: two ids, each a loaded wallet address or transaction id, of two different signing groups), '
     + 'suggest (id: a loaded transaction id or wallet address; note: a note of at most ' + MAX_NOTE + ' characters about it, which the investigator may keep or throw away: say only what the evidence shows, and write any id in it in full). Every action needs a "why" of at most ' + MAX_WHY + ' characters. '
@@ -889,7 +895,7 @@
   var CUT_OFF = 'The model ran out of room and stopped before it finished, so its answer ends mid-way. Raise the context window or the answer limit in the server (in Ollama, num_ctx), or lower the pattern rows, and ask again.';
 
   return { FORMAT: FORMAT, VERSION: VERSION, TASKS: Object.keys(TASKS), summary: summary, focus: focus, prompt: prompt, idSets: idSets, checkCitations: checkCitations,
-           parseActions: parseActions, validateActions: validateActions, actionText: actionText, ACTION_NAMES: ACTION_NAMES, MAX_ACTIONS: MAX_ACTIONS, MAX_WHY: MAX_WHY, MAX_NOTE: MAX_NOTE, ACTIONS_TEXT: ACTIONS_TEXT,
+           parseActions: parseActions, validateActions: validateActions, actionText: actionText, ACTION_NAMES: ACTION_NAMES, MAX_ACTIONS: MAX_ACTIONS, MAX_WHY: MAX_WHY, MAX_NOTE: MAX_NOTE, MAX_HOPS: MAX_HOPS, ACTIONS_TEXT: ACTIONS_TEXT,
            cleanQuestion: cleanQuestion, questionRefs: questionRefs, focusMany: focusMany, MAX_QUESTION: MAX_QUESTION, FOCUS_MAX: FOCUS_MAX,
            localEndpoint: localEndpoint, chatRequest: chatRequest, parseChat: parseChat, chatFinish: chatFinish, CUT_OFF: CUT_OFF, plainText: plainText };
 }));
