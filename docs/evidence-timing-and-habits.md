@@ -61,7 +61,7 @@ The model still only reads. It does not load, select or write anything on the ca
 ## The steps after it
 
 2. **Compare two groups**, a deterministic function and a panel: pairs between two chosen groups, first-seen gaps (asked with the ticked services), whether the shapes match, and the chance expectation for those two groups. It is in `ROADMAP.md`.
-3. **Propose, don't act:** the model returns actions from a fixed list (load a transaction, follow forward or backward, select, ring, compare these groups, add a note marked as an assistant suggestion); the person sees a checklist and presses Apply. Each is a normal canvas action in the activity log with Undo. It never starts a lookup that sends an id to a third party.
+3. **Propose, don't act:** the model returns actions from a fixed list (load a transaction, follow forward or backward for one step or up to five, select, ring, hide, compare these groups, add a note marked as an assistant suggestion); the person sees a checklist and presses Apply. Each is a normal canvas action in the activity log with Undo. It never starts a lookup that sends an id to a third party.
 4. **Bounded multi-step runs** with a request budget and an approval per batch (the existing roadmap item).
 
 ## Defaults I chose, to change if they are wrong

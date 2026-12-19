@@ -766,7 +766,7 @@
     updateTimebar(); updateAmount(); updateScriptChips();
     refresh({ relayout: true, traceChanged: true, fit: !!fit });
     if (!fit && newIds && newIds.length) renderer.ensureVisible(newIds);
-    updateTraceUi(); showInspector(true); scheduleSave();
+    updateTraceUi(); showInspector(true); scheduleSave(); aiHideRowsNow();
   }
 
   /**
@@ -1860,7 +1860,7 @@
   }
   function hiddenCount() { var k = 0; state.hidden.forEach(function (id) { if (state.graph.nodes.has(id)) k++; }); return k; }
   function visibleIds() { return renderer && renderer.data ? Array.from(renderer.data.visible.nodes) : []; }
-  function afterHide() { afterGraphChange(); syncSelection(); scheduleSave(); }
+  function afterHide() { afterGraphChange(); syncSelection(); scheduleSave(); aiHideRowsNow(); }
 
   /** Hide vertices (outside a trace). The focused vertex stays: the Focus view needs it. Returns how many were hidden. */
   function hideIds(ids) {
@@ -5276,10 +5276,15 @@
     return { evidence: sets.evidence, workspace: sets.workspace, loaded: function (id) { return state.graph.nodes.has(aiVid(id)); }, needsLoad: function (id) { return needsLoad(aiVid(id)); },
              groupOf: function (id) { return HoplineTiming.groupOf(state.graph, an, aiVid(id)); } };
   }
+  /** A vertex is hidden when the canvas does not draw it: in a trace it is not among the vertices shown, elsewhere it is in the hidden set. */
+  function aiIsHidden(id) { return traceOn() ? !state.trace.shown.has(id) : state.hidden.has(id); }
+  /** After a hide, an Undo or a Redo: the rows that hide vertices say what the canvas says now. */
+  function aiHideRowsNow() { if (ai.acts && ai.acts.some(function (e) { return e.a.action === 'hide'; })) aiActionsNow(); }
   function aiCompareOf(a) { var k = cmpKey(a.groups.map(aiVid)); return cmps.filter(function (c) { return cmpKey(c.ids) === k; })[0] || null; }
   /** A comparison counts as applied while it is in the list; a load or a follow once it ran; a selection and a ring can be pressed again. */
   function aiIsApplied(e) {
     if (e.a.action === 'compare') return !!aiCompareOf(e.a);
+    if (e.a.action === 'hide') return e.a.ids.map(aiVid).filter(function (id) { return state.graph.nodes.has(id); }).every(aiIsHidden);
     return (e.a.action === 'load' || e.a.action === 'follow' || e.a.action === 'suggest') && ai.applied.has(e.a.n);
   }
   /** Run one proposed action as an ordinary canvas action; resolves to true when it ran. A load or a follow is a load like any other: the data source you chose, the request limit, Undo load. */
@@ -5302,7 +5307,16 @@
     if (a.action === 'follow') {
       var fid = aiVid(a.id);
       if (!state.graph.nodes.has(fid)) return gone();
+      if (a.hops > 1) return Promise.resolve(autoExpand(fid, { dir: a.direction === 'forward' ? 'next' : 'prev', hops: a.hops })).then(function (r) { return !!r; });          // several steps: the same walk as Follow further, under its limits
       return Promise.resolve(expandNode(fid, a.direction)).then(function (r) { return !!r; });
+    }
+    if (a.action === 'hide') {
+      var hids = a.ids.map(aiVid).filter(function (id) { return state.graph.nodes.has(id); });
+      if (!hids.length) return gone();
+      var k = hideIds(hids);
+      if (!k) { toast('Nothing was hidden: they are already hidden or not on screen, they are the focused vertex, or they are all that is left on screen.', true); return Promise.resolve(false); }
+      toast('Hid ' + plural(k, 'vertex', 'vertices') + '. They stay loaded and are not in a report; Undo (Ctrl+Z, or the arrow in the selection bar) brings them back.');
+      return Promise.resolve(true);
     }
     if (a.action === 'suggest') {
       var sid = aiVid(a.id);
@@ -5359,7 +5373,9 @@
     row.appendChild(el('div', { 'class': 'acttext', text: a.text + (a.idsLeftOut ? ' — ' + (a.idsLeftOut === 1 ? '1 id was' : a.idsLeftOut + ' ids were') + ' left out (not loaded, or not in the workspace)' : '') }));
     if (a.note) row.appendChild(el('div', { 'class': 'hint', 'data-note': '1', text: a.note }));                // Hopline's own words, e.g. that a load asked for something already loaded
     row.appendChild(el('div', { 'class': 'hint', text: 'The model says: ' + a.why }));
-    if (a.action === 'load' || a.action === 'follow') row.appendChild(el('div', { 'class': 'hint', text: 'Asks ' + (state.client ? hostOf(state.client.base) : 'the data source') + ', like any load; it counts against the request limit and Undo load takes it back.' }));
+    if (a.action === 'follow' && a.hops > 1) row.appendChild(el('div', { 'class': 'hint', 'data-deep': '1', text: 'Asks ' + (state.client ? hostOf(state.client.base) : 'the data source') + ' at each of up to ' + a.hops + ' steps, the same walk as Follow further: it stops at ' + plural(state.auto.maxReq, 'request') + ' (the limit set there) and, as set there, at a named wallet or a mix; Undo load takes it back. It can switch the Focus view off so the whole path shows.' }));
+    else if (a.action === 'load' || a.action === 'follow') row.appendChild(el('div', { 'class': 'hint', text: 'Asks ' + (state.client ? hostOf(state.client.base) : 'the data source') + ', like any load; it counts against the request limit and Undo load takes it back.' }));
+    if (a.action === 'hide') row.appendChild(el('div', { 'class': 'hint', 'data-hide': '1', text: 'Hidden vertices are not drawn and are not in a report; they stay loaded and nothing is deleted. Undo (Ctrl+Z, or the arrow in the selection bar) brings them back.' }));
     row.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', text: done ? 'Applied' : 'Apply', disabled: done ? 'disabled' : null, onclick: function () { aiApplyRow(e); } })]));
     if (a.action === 'suggest') aiSuggestRow(row, a, done);
     if (a.action === 'compare' && done) { var c = aiCompareOf(a); if (c) row.appendChild(cmpCard(c, cmpResult(c))); }
@@ -5384,9 +5400,10 @@
     if (res.error) box.appendChild(el('p', { 'class': 'hint bad', text: res.error }));
     res.actions.forEach(function (a) { ai.acts.push({ a: a }); });
     var pending = ai.acts.filter(function (e) { return !aiIsApplied(e); }), asks = pending.filter(function (e) { return e.a.action === 'load' || e.a.action === 'follow'; }).length;
+    var deep = pending.filter(function (e) { return e.a.action === 'follow' && e.a.hops > 1; }).length;
     if (pending.length > 1) {
       box.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', 'data-all': '1', text: 'Apply all ' + pending.length, title: 'Run the rows one after the other; it stops at the first that cannot run', onclick: aiApplyAll })]));
-      box.appendChild(el('p', { 'class': 'hint', 'data-cost': '1', text: asks ? asks + (asks === 1 ? ' of them asks ' : ' of them ask ') + (state.client ? hostOf(state.client.base) : 'the data source') + ': at least ' + plural(asks, 'request') + ' in all (each load has its own limit of ' + state.capReq + ' requests and its own Undo load).'
+      box.appendChild(el('p', { 'class': 'hint', 'data-cost': '1', text: asks ? asks + (asks === 1 ? ' of them asks ' : ' of them ask ') + (state.client ? hostOf(state.client.base) : 'the data source') + ': at least ' + plural(asks, 'request') + ' in all (each load has its own limit of ' + state.capReq + ' requests and its own Undo load)' + (deep ? '; ' + (deep === 1 ? 'the one that follows' : 'the ' + deep + ' that follow') + ' several steps may use up to ' + plural(state.auto.maxReq, 'request') + ' each (the limit under Follow further)' : '') + '.'
                                                               : 'None of them asks the network.' }));
     }
     ai.acts.forEach(function (e) { box.appendChild(aiActionRow(e)); });
