@@ -503,3 +503,56 @@ test('balanceState: a wallet never read is unknown (not empty), small is under t
   assert.equal(balanceState(g.node(ID.addr('P')), 10000), 'empty', 'an unconfirmed payment is not in the balance');
   assert.equal(balanceState(null, 10000), 'unknown'); assert.equal(balanceState({ type: 'tx' }, 10000), 'unknown');
 });
+
+// ---- a note a model wrote: apart from the analyst's own until it is kept, and marked while it is part of the note -------------------------------
+const Mdl = require('../public/js/hopline-model.js');
+function noted() { const g = new Graph(); g.upsertNode({ id: ID.addr('A'), type: 'addr', address: 'A' }); g.upsertNode({ id: ID.tx('T'.repeat(64)), type: 'tx', txid: 'T'.repeat(64) }); return g; }
+
+test('suggestNote: the words go in their own field with the model\'s mark, on one line, at most 300 characters, and the analyst\'s label, tag and note are not touched', () => {
+  const g = noted(), id = ID.addr('A');
+  g.annotate(id, 'Mine', 'my own note', 'my basis'); g.nodes.get(id).tag = 'WATCH';
+  assert.equal(g.suggestNote(id, '  A   long\n\tnote\u0000x ' + 'y'.repeat(400), Mdl.llmMark('gpt-oss:20b'), 1700000000.9), true);
+  const n = g.nodes.get(id);
+  assert.equal(n.suggestion.by, 'LLM gpt-oss:20b'); assert.equal(n.suggestion.at, 1700000000);
+  assert.ok(n.suggestion.text.length === 300 && !/[\n\t\u0000]/.test(n.suggestion.text) && n.suggestion.text.startsWith('A long note x yyy'), n.suggestion.text.slice(0, 30));
+  assert.deepEqual([n.label, n.note, n.tag, n.basis, n.noteBy], ['Mine', 'my own note', 'WATCH', 'my basis', undefined], 'nothing of the analyst\'s changed');
+  g.suggestNote(id, 'newer', 'LLM m2'); assert.equal(n.suggestion.text, 'newer', 'a vertex holds one suggestion: the newer replaces the older'); assert.equal(n.suggestion.at, null);
+  assert.equal(g.suggestNote(id, '   ', 'LLM m'), false, 'no words, no suggestion'); assert.equal(n.suggestion.text, 'newer');
+  assert.equal(g.suggestNote('addr:nobody', 'x', 'LLM m'), false);
+  assert.equal(g.suggestNote(id, 'x'), true); assert.equal(g.nodes.get(id).suggestion.by, 'LLM', 'with no name the mark says LLM alone');
+  assert.equal(Mdl.llmMark(''), 'LLM'); assert.equal(Mdl.llmMark('a'.repeat(200)).length, Mdl.BY_MAX);
+});
+
+test('keepSuggestion: the words join the note (after a blank line when there is one), the note gets the mark, and the suggestion is gone', () => {
+  const g = noted(), id = ID.addr('A'), n = g.nodes.get(id);
+  g.suggestNote(id, 'first proposal', 'LLM m1');
+  assert.equal(g.keepSuggestion(id), true);
+  assert.deepEqual([n.note, n.noteBy, n.suggestion], ['first proposal', 'LLM m1', undefined]);
+  g.suggestNote(id, 'second proposal', 'LLM m2'); g.keepSuggestion(id);
+  assert.equal(n.note, 'first proposal\n\nsecond proposal'); assert.equal(n.noteBy, 'LLM m1, LLM m2', 'each model is named once');
+  g.suggestNote(id, 'third', 'LLM m2'); g.keepSuggestion(id); assert.equal(n.noteBy, 'LLM m1, LLM m2');
+  assert.equal(g.keepSuggestion(id), false, 'nothing to keep'); assert.equal(g.keepSuggestion('addr:nobody'), false);
+  const g2 = noted(), id2 = ID.addr('A'); g2.annotate(id2, '', 'a'.repeat(3900)); g2.suggestNote(id2, 'b'.repeat(200), 'LLM m');
+  assert.equal(g2.keepSuggestion(id2), false, 'a note that would pass 4000 characters is not changed');
+  assert.deepEqual([g2.nodes.get(id2).note.length, !!g2.nodes.get(id2).suggestion, g2.nodes.get(id2).noteBy], [3900, true, undefined]);
+});
+
+test('the mark stays when the note is edited, goes when the note is emptied, and is taken off by markNoteMine; discarding a suggestion leaves the note alone', () => {
+  const g = noted(), id = ID.addr('A'), n = g.nodes.get(id);
+  g.suggestNote(id, 'a model\'s words', 'LLM m'); g.keepSuggestion(id);
+  g.annotate(id, 'Label', 'a model\'s words, and mine', undefined); assert.equal(n.noteBy, 'LLM m', 'editing the words does not make them the analyst\'s');
+  g.annotate(id, '', 'a model\'s words, and mine', 'basis'); assert.equal(n.noteBy, 'LLM m');
+  assert.equal(g.markNoteMine(id), true); assert.deepEqual([n.noteBy, n.note], [undefined, 'a model\'s words, and mine']);
+  assert.equal(g.markNoteMine(id), false, 'nothing to take off');
+  g.suggestNote(id, 'proposal', 'LLM m'); g.keepSuggestion(id); g.annotate(id, '', '', undefined);
+  assert.deepEqual([n.note, n.noteBy], [undefined, undefined], 'a note that is gone has no writer');
+  g.suggestNote(id, 'dropped', 'LLM m'); assert.equal(g.dropSuggestion(id), true); assert.equal(n.suggestion, undefined); assert.equal(g.dropSuggestion(id), false);
+  assert.equal(n.note, undefined);
+});
+
+test('a transaction takes a suggestion too, and re-reading the transaction from the chain does not lose it', () => {
+  const t = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'tx_normal.json'), 'utf8')), g = new Graph();
+  g.addTx(t); const id = ID.tx(t.txid);
+  g.suggestNote(id, 'a payment, then change', 'LLM m'); g.addTx(t);
+  assert.equal(g.nodes.get(id).suggestion.text, 'a payment, then change');
+});

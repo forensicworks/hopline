@@ -2547,16 +2547,58 @@
     return href ? el('a', { href: href, target: '_blank', rel: 'noopener noreferrer', title: ARKHAM_TITLE, text: 'Check in Arkham ↗' }) : null;
   }
 
+  // ---- a note a model wrote: kept apart until you keep it, and marked while it is part of your note -----------------------------------------
+  function keepSuggestion(id) {
+    var n = state.graph.nodes.get(id), by = n && n.suggestion ? n.suggestion.by : '';
+    if (!state.graph.keepSuggestion(id)) { toast('The suggestion could not be kept: with your note it would be over ' + 4000 + ' characters. Shorten your note first.', true); return false; }
+    log('Kept a note suggested by ' + (by || 'a model') + ' as your note; it carries the mark of the model.');
+    refresh(); scheduleSave(); showInspector(); aiActionsNow();
+    return true;
+  }
+  function dropSuggestion(id) {
+    if (!state.graph.dropSuggestion(id)) return false;
+    log('Discarded a note a model had suggested.');
+    refresh(); scheduleSave(); showInspector(); aiActionsNow();
+    return true;
+  }
+  function markNoteMine(id) {
+    if (!state.graph.markNoteMine(id)) return false;
+    log('The note is marked as yours: the mark of the model was taken off.');
+    refresh(); scheduleSave(); showInspector();
+    return true;
+  }
+  /** The note a model proposed for this vertex, apart from your own: its words, who wrote them, and what you can do with it. */
+  function suggestionBlock(n) {
+    var s = n.suggestion;
+    if (!s) return null;
+    return el('div', { 'class': 'suggestion', 'data-suggestion': '1' }, [
+      el('span', { 'class': 'lbl', text: 'A model suggests this note (not yours yet)' }),
+      el('p', { 'class': 'sugtext', text: s.text }),
+      el('p', { 'class': 'hint', text: 'Written by ' + s.by + (s.at ? ', ' + S.fmtTimeFull(s.at) : '') + '. It is kept apart from your note, and it is not in the report or in what the assistant is shown, until you keep it.' }),
+      el('div', { 'class': 'insp-actions' }, [
+        el('button', { type: 'button', 'data-keep': '1', text: 'Keep as my note', title: 'Add these words to your note. The note then shows the mark of the model that wrote them until you say it is yours.', onclick: function () { keepSuggestion(n.id); } }),
+        el('button', { type: 'button', 'data-drop': '1', text: 'Discard', onclick: function () { dropSuggestion(n.id); } })])]);
+  }
+  /** Under a note that includes words a model wrote: the LLM mark with the model's name, and the way to take it off. */
+  function noteByRow(n) {
+    return el('div', { 'class': 'noteby', 'data-noteby': '1', hidden: n.noteBy ? null : 'hidden' }, [
+      el('span', { 'class': 'llmbadge', text: 'LLM' }),
+      el('span', { 'class': 'hint', text: 'This note includes words written by ' + (n.noteBy || 'a model') + ', which you kept. The mark stays when you edit the text.' }),
+      el('button', { type: 'button', 'data-mine': '1', text: 'Mark as mine', title: 'Take the mark off: the note is yours', onclick: function () { markNoteMine(n.id); } })]);
+  }
+
   function annotateBox(n) {
     var lab = el('input', { type: 'text', id: 'fLabel', maxlength: '120', placeholder: 'Your label (shown on the graph)' });
     var note = el('textarea', { id: 'fNote', maxlength: '4000', placeholder: 'Notes' });
     var basis = n.type === 'addr' ? el('input', { type: 'text', id: 'fBasis', maxlength: '300', placeholder: 'Where the name comes from: a source, a link, a date', title: 'The basis of your own name for this wallet. It is kept in the file and shown in the report, so that whoever reads it can tell a name that rests on a report from one that is a hunch.' }) : null;
     lab.value = n.label || ''; note.value = n.note || ''; if (basis) basis.value = n.basis || '';
-    var apply = function () { state.graph.annotate(n.id, lab.value, note.value, basis ? basis.value : undefined); refresh(); scheduleSave(); };
+    var by = noteByRow(n), sug = suggestionBlock(n);
+    var apply = function () { state.graph.annotate(n.id, lab.value, note.value, basis ? basis.value : undefined); by.hidden = !(state.graph.nodes.get(n.id) || {}).noteBy; refresh(); scheduleSave(); };
     lab.addEventListener('input', apply); note.addEventListener('input', apply); if (basis) basis.addEventListener('input', apply);
     var parts = [el('label', { 'for': 'fLabel', 'class': 'lbl', text: 'Label' }), lab];
     if (basis) { parts.push(el('label', { 'for': 'fBasis', 'class': 'lbl', text: 'Basis for the name' }), basis); }
-    parts.push(tagControls([n.id]), el('label', { 'for': 'fNote', 'class': 'lbl', text: 'Notes' }), note);
+    parts.push(tagControls([n.id]), el('label', { 'for': 'fNote', 'class': 'lbl', text: 'Notes' }), note, by);
+    if (sug) parts.push(sug);
     return el('div', { 'class': 'insp-section' }, parts);
   }
 
@@ -5065,6 +5107,7 @@
       });
     }).then(function (a) {
       $('aiText').value = a.cut ? a.text + '\n\n[Cut off: the model stopped before it finished.]' : a.text;                  // the marker travels with the text if it is copied
+      ai.answerBy = model;                                                                    // the model that wrote what is in the box: a note it suggests carries its name
       aiNoteSet('Written by ' + model + ' at ' + new Date().toISOString().slice(11, 16) + ' UTC. It is a draft by a model, not evidence.' + (a.cut ? ' ' + AS.CUT_OFF : ''), a.cut);
       aiCheckNow(); aiRemember(p, model, $('aiText').value, refs);
     }, function (e) {
@@ -5225,7 +5268,7 @@
 
   // ---- actions the model proposes: a checklist under its answer. The model only proposes; nothing runs until a person presses Apply -------------------
   var AI_RING_MS = 8000, aiRingTimer = null;
-  ai.acts = []; ai.appliedFor = ''; ai.applied = new Set(); ai.res = null;                   // the rows now shown, which (by place in the block) were applied for this answer, and what the check of that answer found
+  ai.acts = []; ai.appliedFor = ''; ai.applied = new Set(); ai.res = null; ai.answerBy = '';                   // the rows now shown, which (by place in the block) were applied for this answer, and what the check of that answer found
   function aiVid(x) { return /^[0-9a-f]{64}$/i.test(x) ? ID.tx(String(x).toLowerCase()) : ID.addr(x); }
   /** What the validator needs: the ids the evidence names and the workspace holds, what is loaded, and the signing group of a vertex. */
   function aiActionsCtx() {
@@ -5237,7 +5280,7 @@
   /** A comparison counts as applied while it is in the list; a load or a follow once it ran; a selection and a ring can be pressed again. */
   function aiIsApplied(e) {
     if (e.a.action === 'compare') return !!aiCompareOf(e.a);
-    return (e.a.action === 'load' || e.a.action === 'follow') && ai.applied.has(e.a.n);
+    return (e.a.action === 'load' || e.a.action === 'follow' || e.a.action === 'suggest') && ai.applied.has(e.a.n);
   }
   /** Run one proposed action as an ordinary canvas action; resolves to true when it ran. A load or a follow is a load like any other: the data source you chose, the request limit, Undo load. */
   function aiRunAction(a) {
@@ -5260,6 +5303,14 @@
       var fid = aiVid(a.id);
       if (!state.graph.nodes.has(fid)) return gone();
       return Promise.resolve(expandNode(fid, a.direction)).then(function (r) { return !!r; });
+    }
+    if (a.action === 'suggest') {
+      var sid = aiVid(a.id);
+      if (!state.graph.nodes.has(sid)) return gone();
+      if (!state.graph.suggestNote(sid, a.proposed, M.llmMark(ai.answerBy), Math.floor(Date.now() / 1000))) return gone();
+      refresh(); scheduleSave(); if (state.selected.has(sid)) showInspector();
+      toast('A note the model proposed is on ' + (/^tx:/.test(sid) ? 'the transaction' : 'the wallet') + ', marked as the model\'s. Keep it or discard it in the details or here.');
+      return Promise.resolve(true);
     }
     if (a.action === 'compare') {
       var two = a.groups.map(aiVid), an = analysis(), k0 = HoplineTiming.groupOf(state.graph, an, two[0]), k1 = HoplineTiming.groupOf(state.graph, an, two[1]);
@@ -5291,6 +5342,18 @@
       });
     })(0);
   }
+  /** The note a model proposed, apart from Hopline's words, and (once applied) what became of it: still a suggestion on the vertex, kept as your note, or discarded. */
+  function aiSuggestRow(row, a, done) {
+    row.appendChild(el('div', { 'class': 'hint' }, ['The model\'s proposed note:']));
+    row.appendChild(el('div', { 'class': 'sugtext', 'data-proposed': '1', text: a.proposed }));
+    var n = state.graph.nodes.get(aiVid(a.id));
+    if (!done) { row.appendChild(el('div', { 'class': 'hint', text: 'Apply puts it on the vertex as a suggestion marked as the model\'s. It is not your note until you keep it.' })); return; }
+    if (n && n.suggestion && n.suggestion.text === a.proposed) {
+      row.appendChild(el('div', { 'class': 'hint', 'data-state': 'suggested', text: 'On the vertex as a suggestion, apart from your note.' }));
+      row.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', 'data-keep': '1', text: 'Keep as my note', onclick: function () { keepSuggestion(n.id); } }),
+                                                              el('button', { type: 'button', 'data-drop': '1', text: 'Discard', onclick: function () { dropSuggestion(n.id); } })]));
+    } else row.appendChild(el('div', { 'class': 'hint', 'data-state': n && n.note && n.note.indexOf(a.proposed) >= 0 ? 'kept' : 'dropped', text: n && n.note && n.note.indexOf(a.proposed) >= 0 ? 'Kept as your note, with the mark of the model beside it.' : 'No longer a suggestion: it was discarded or replaced.' }));
+  }
   function aiActionRow(e) {
     var a = e.a, done = aiIsApplied(e), row = el('div', { 'class': 'actrow', 'data-n': String(a.n) });
     row.appendChild(el('div', { 'class': 'acttext', text: a.text + (a.idsLeftOut ? ' — ' + (a.idsLeftOut === 1 ? '1 id was' : a.idsLeftOut + ' ids were') + ' left out (not loaded, or not in the workspace)' : '') }));
@@ -5298,6 +5361,7 @@
     row.appendChild(el('div', { 'class': 'hint', text: 'The model says: ' + a.why }));
     if (a.action === 'load' || a.action === 'follow') row.appendChild(el('div', { 'class': 'hint', text: 'Asks ' + (state.client ? hostOf(state.client.base) : 'the data source') + ', like any load; it counts against the request limit and Undo load takes it back.' }));
     row.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', text: done ? 'Applied' : 'Apply', disabled: done ? 'disabled' : null, onclick: function () { aiApplyRow(e); } })]));
+    if (a.action === 'suggest') aiSuggestRow(row, a, done);
     if (a.action === 'compare' && done) { var c = aiCompareOf(a); if (c) row.appendChild(cmpCard(c, cmpResult(c))); }
     e.row = row;
     return row;
@@ -5366,7 +5430,7 @@
   }
   function aiRestore(i) {
     var e = ai.log[i]; if (!e) return;
-    $('aiTask').value = 'ask'; $('aiQuestion').value = e.q; $('aiText').value = e.a;
+    $('aiTask').value = 'ask'; $('aiQuestion').value = e.q; $('aiText').value = e.a; ai.answerBy = e.who;
     ai.focus = AS.focusMany(state.graph, analysis(), e.refs, { known: assistKnown });
     syncAssistUi(); drawSuggestions();
     aiNoteSet('Brought back: written by ' + e.who + ' at ' + e.at + ' UTC. It is a draft by a model, not evidence.');
@@ -5383,6 +5447,7 @@
     $('aiAsk').addEventListener('click', aiAsk);
     $('aiTest').addEventListener('click', aiTest);
     $('aiCheck').addEventListener('click', aiCheckNow);
+    $('aiText').addEventListener('input', function () { ai.answerBy = ''; });                // words typed or pasted into the box are not known to be a model's: a suggestion from them says only LLM
     $('btnTextRead').addEventListener('click', textRead); $('btnTextClear').addEventListener('click', textClear);
     $('textSection').addEventListener('toggle', textRefresh);
     $('btnPeriodAdd').addEventListener('click', addPeriod); $('expandChipMark').addEventListener('click', markFromRange);
@@ -6936,6 +7001,8 @@
       periodsRep = reportPeriods(sub, threats.concat(victims));
       comparisonsRep = reportComparisons(vis, hiddenOpt());
     } catch (e) { money = zone = patterns = losses = null; periodsRep = []; comparisonsRep = { items: [], off: 0 }; }
+    var suggestionsLeft = 0;                                                              // a note a model proposed and nobody kept is not the analyst's: it is not in the report or its embedded data, and the report says how many were left out
+    base.nodes.forEach(function (n) { if (n.suggestion) { suggestionsLeft++; delete n.suggestion; } });
     var peersLeft = false;                                                                // whether a peer was recorded and then left out, so that the report can say so
     if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
       if (n.type !== 'tx' || !n.ext) return;
@@ -6970,7 +7037,7 @@
     base.evidence.coverage = leftOut;
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
     var model = { title: title, preparedBy: by, generated: Date.now(), madeWith: madeWithText(), evidence: base, nodes: base.nodes, edges: base.edges,
-                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, periods: periodsRep, comparisons: comparisonsRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
+                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, suggestionsLeft: suggestionsLeft, periods: periodsRep, comparisons: comparisonsRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
                   dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
     return RP.build(model).then(function (r) {
@@ -7180,7 +7247,7 @@
       var did = false, mine = false, tag = x.tag ? (TG.sanitize({ tag: x.tag }).tag || '') : '';
       if (x.label) { if (n.label) mine = true; else { n.label = LB.cleanText(x.label, 120); did = true; } }
       if (tag) { if (n.tag) mine = true; else { n.tag = tag; state.tagSeen.add(n.id); did = true; } }
-      if (x.note) { if (n.note) mine = true; else { n.note = x.note.slice(0, 4000); did = true; } }
+      if (x.note) { if (n.note) mine = true; else { n.note = x.note.slice(0, 4000); if (x.noteBy) n.noteBy = M.oneLine(x.noteBy, M.BY_MAX); did = true; } }         // the mark of a model travels with its words
       if (did) used++; if (mine) kept++;
     });
     if (wasEmpty) {
@@ -7240,7 +7307,7 @@
     r.graph.nodes.forEach(function (n) { if ((n.type === 'tx' || n.type === 'addr') && !g.nodes.has(n.id)) fresh.push(n.id); });
     r.graph.nodes.forEach(function (n) { g.upsertNode(n); state.tagSeen.add(n.id); });                 // what a file brings is taken as it is: its tags are the ones its author chose
     r.graph.edges.forEach(function (e) { g.upsertEdge(e); });
-    r.graph.nodes.forEach(function (n) { if (n.label !== undefined || n.note !== undefined) { var cur = g.nodes.get(n.id); if (n.label) cur.label = n.label; if (n.note) cur.note = n.note; } });
+    r.graph.nodes.forEach(function (n) { if (n.label !== undefined || n.note !== undefined) { var cur = g.nodes.get(n.id); if (n.label) cur.label = n.label; if (n.note) { cur.note = n.note; if (n.noteBy) cur.noteBy = n.noteBy; else delete cur.noteBy; } } });          // the file's note replaces the one here, with its own mark or none
     if (wasEmpty) applyView(r.view);
     if (wasEmpty && fiatOn()) ensurePrices();
     if (state.focus && !g.nodes.has(state.focus)) state.focus = null;

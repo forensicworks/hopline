@@ -433,3 +433,32 @@ test('carriedFlags: only the names this analysis writes get through, at most six
   const f = An.carriedFlags(['CONSOL 34→2'])[0];
   assert.equal(f.kind, 'consolidation'); assert.equal(f.color, An.COLORS.consolidation); assert.ok(f.carried);
 });
+
+// ---- a note a model wrote: the sender's decision to keep it travels with its mark, a proposal nobody kept never travels -----------------------------
+test('a canvas link never carries a suggestion; the mark of a model goes with the note it belongs to, and only when notes are asked for', () => {
+  const g = path_(13), v = ids(g), id = v[12];
+  g.nodes.get(id).note = 'words a model wrote and the sender kept'; g.nodes.get(id).noteBy = 'LLM m1';
+  g.nodes.get(v[10]).suggestion = { text: 'a proposal nobody kept', by: 'LLM m1', at: 1 };
+  const without = JSON.parse(S.pack(g, { starts: [id], limit: 9 }).text), withNotes = JSON.parse(S.pack(g, { starts: [id], limit: 9, notes: true }).text);
+  assert.deepEqual([without.nodes.find((n) => n.id === id).note, without.nodes.find((n) => n.id === id).noteBy], [undefined, undefined], 'no notes asked: no mark without its note');
+  assert.deepEqual([withNotes.nodes.find((n) => n.id === id).note, withNotes.nodes.find((n) => n.id === id).noteBy], ['words a model wrote and the sender kept', 'LLM m1']);
+  assert.ok(!S.pack(g, { starts: [id], limit: 9, notes: true }).text.includes('a proposal nobody kept'), 'a suggestion is not the sender\'s: never in a link, with notes or without');
+  assert.ok(!S.pack(g, { starts: [id], limit: 9 }).text.includes('a proposal nobody kept'));
+  assert.equal(IO.fromJson(S.pack(g, { starts: [id], limit: 9, notes: true }).text).graph.nodes.get(id).noteBy, 'LLM m1', 'the reader of the link sees the mark');
+});
+
+test('an IDs link carries the mark as a fifth entry of a note, and a reader takes a fifth entry only when it is a mark', async () => {
+  const g = labelled(), start = 'tx:' + hex(0), w = g.nodes.get('addr:bc1qwallet5');
+  w.noteBy = 'LLM m1'; g.nodes.get('tx:' + hex(3)).suggestion = { text: 'never in a link', by: 'LLM m1', at: 1 };
+  const p = S.packIds(g, { starts: [start], labels: true, notes: true });
+  assert.deepEqual(p.payload.l.find((e) => e[0] === 'bc1qwallet5'), ['bc1qwallet5', '', '', 'only a note', 'LLM m1']);
+  assert.ok(!JSON.stringify(p.payload).includes('never in a link'));
+  const q = S.packIds(g, { starts: [start], labels: true });
+  assert.ok(!JSON.stringify(q.payload.l).includes('LLM'), 'without notes there is no mark either');
+  const r = await S.buildIds(g, { starts: [start], labels: true, notes: true }), back = await S.decodeIds(r.fragment);
+  assert.deepEqual(back.labels.find((x) => x.id === 'addr:bc1qwallet5'), { id: 'addr:bc1qwallet5', label: '', tag: '', note: 'only a note', noteBy: 'LLM m1' });
+  const frag = (obj) => S.IDS_PREFIX + S.toBase64Url(zlib.deflateRawSync(Buffer.from(JSON.stringify(obj))));
+  const ok = { format: 'hopline-ids', version: 1, t: [hex(1)], f: null, of: 1, view: { layout: 'flow' } };
+  const d = await S.decodeIds(frag(Object.assign({}, ok, { l: [[0, 'a', 'b', 'c', 'LLM ' + 'x'.repeat(200)], [0, 'a', 'b', 'c', 'not a mark'], [0, 'a', 'b', 'c', 7], [0, 'a', 'b', 'c', 'LLM m', 'six']] })));
+  assert.equal(d.labels.length, 1, 'a fifth entry that is not a mark drops the entry, as any entry of the wrong shape'); assert.equal(d.labels[0].noteBy.length, 80);
+});

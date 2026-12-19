@@ -761,7 +761,9 @@
       if (n.ext) {                                                         // a small blue dot: something was looked up about this wallet
         ctx.beginPath(); ctx.arc(P.x + r * 0.85, P.y - r * 0.85, 3.4, 0, Math.PI * 2); ctx.fillStyle = '#4da3ff'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.stroke();
       }
-      if (n.note) notes.push({ x: P.x + r * 0.7 + 3.5, y: P.y + r * 0.7 + 3.5, alpha: dimmed ? 0.15 : 1 });
+      var nx = P.x + r * 0.7 + 3.5, ny = P.y + r * 0.7 + 3.5;
+      if (n.note) notes.push({ x: nx, y: ny, alpha: dimmed ? 0.15 : 1, llm: !!n.noteBy });                      // a note that includes words a model wrote is lilac, not yellow
+      if (n.suggestion) notes.push({ x: n.note ? nx + 11 : nx, y: ny, alpha: dimmed ? 0.15 : 1, pending: true });   // a note a model proposed and you have not kept: an empty outline, drawn dashed
       ctx.globalAlpha = 1;
       var isSeed = d.seedIds ? d.seedIds.has(id) : d.seedId === id;
       if (n.tag && !dimmed) badges.push({ text: n.tag, x: P.x, y: P.y - r - rx - 6 - (isSeed ? ROW : 0), color: st.badgeColor ? st.badgeColor(n) : colour, id: id, px: P.x, py: P.y });
@@ -794,7 +796,8 @@
       ctx.globalAlpha = nt.alpha;
       ctx.beginPath();
       ctx.moveTo(x - hs, y - hs); ctx.lineTo(x + hs - 3, y - hs); ctx.lineTo(x + hs, y - hs + 3); ctx.lineTo(x + hs, y + hs); ctx.lineTo(x - hs, y + hs); ctx.closePath();
-      ctx.fillStyle = '#ffe27a'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.stroke();
+      if (nt.pending) { ctx.fillStyle = 'rgba(205,184,255,0.18)'; ctx.fill(); ctx.setLineDash([2, 2]); ctx.lineWidth = 1.2; ctx.strokeStyle = '#cdb8ff'; ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; return; }
+      ctx.fillStyle = nt.llm ? '#cdb8ff' : '#ffe27a'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.stroke();
       if (self.view.k >= 0.5) {                                            // two lines of writing, when there is room for them
         ctx.beginPath(); ctx.moveTo(x - hs + 2, y - 0.5); ctx.lineTo(x + hs - 2, y - 0.5); ctx.moveTo(x - hs + 2, y + 2); ctx.lineTo(x + hs - 3, y + 2);
         ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(60,40,0,0.7)'; ctx.stroke();

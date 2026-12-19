@@ -81,6 +81,6 @@ def test_the_workspace_file_keeps_the_basis_and_the_nodes_csv_says_what_each_nam
     assert saved == "Court filing p. 4"
     csv = tpage.evaluate("() => HoplineIO.toCsv(window.__hopline.state.graph, 'nodes', { sources: { claims: () => [], packs: {} } })")
     head = csv.split("\r\n")[0].split(",")
-    assert head[-2:] == ["basis", "name_basis"]
+    assert head[-5:] == ["basis", "name_basis", "note_by", "assistant_suggestion", "assistant_suggestion_by"], "the three columns for a model's words come after the two basis columns"
     line = [l for l in csv.split("\r\n") if l.startswith("addr:" + addr("ref"))][0]
-    assert line.endswith(",Court filing p. 4,analyst: Court filing p. 4"), line
+    assert line.endswith(",Court filing p. 4,analyst: Court filing p. 4,,,"), line

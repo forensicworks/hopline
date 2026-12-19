@@ -321,6 +321,8 @@
       wc.push('A name is a claim: a wallet can be reused, sold or mislabelled.');
       out.claim.push({ what: plural(noted.length, 'wallet') + ' with a name, a tag or a note.', rests: 'The basis the analyst wrote, or the list that gives it with the date of its data (see the table of labelled wallets).', weakens: wc });
     }
+    var byModel = nodes.filter(function (n) { return n.noteBy && n.note; }).length;
+    if (byModel) out.claim.push({ what: plural(byModel, 'note') + ' that include' + (byModel === 1 ? 's' : '') + ' words a language model wrote.', rests: 'The analyst read them and kept them; each is marked beside it.', weakens: ['A model\'s words are not a source: they are as good as the evidence they were written from, and a model can be wrong.'] });
     var lk = lookupInfo(model);
     if (lk) out.claim.push({ what: plural(lk.rows.length, 'answer') + ' from outside look-up services.', rests: 'Each wallet was sent to the service on request, one at a time.', weakens: ['It is the service\'s claim, shown with the service and the time; it is not on the chain.'] });
     var te = timeInfo(model);
@@ -409,7 +411,7 @@
       h.push('<h3>Labelled wallets (' + noted.length + ')</h3><table><tr><th>Address</th><th>Name</th><th>Note</th>' + (withBasis ? '<th>What the name rests on</th>' : '') + '</tr>');
       noted.slice(0, MAX_WALLETS).forEach(function (n) {
         var k = model.known && model.known(n.address), nb = withBasis ? model.nameBasis(n) : null;
-        h.push('<tr><td><code>' + esc(n.address) + '</code></td><td>' + esc(walletName(model, n)) + (k && k.category ? ' <span class="hint">[' + esc(k.category) + ']</span>' : '') + '</td><td>' + esc(n.note || (k && k.note) || '') + '</td>'
+        h.push('<tr><td><code>' + esc(n.address) + '</code></td><td>' + esc(walletName(model, n)) + (k && k.category ? ' <span class="hint">[' + esc(k.category) + ']</span>' : '') + '</td><td>' + esc(n.note || (k && k.note) || '') + (n.note && n.noteBy ? ' <span class="hint">[includes words written by ' + esc(n.noteBy) + ', kept by the analyst]</span>' : '') + '</td>'
           + (withBasis ? '<td' + (nb && nb.gap ? ' class="gap"' : '') + '>' + esc(nb ? nb.text : '') + '</td>' : '') + '</tr>');
       });
       h.push('</table>' + (withBasis ? '<p class="hint">A name is a claim. What it rests on is the basis the analyst wrote for it, or the list that gives it with the date of its data; a name with <i>no basis recorded</i>, or on the built-in list with <i>no source or date recorded</i>, is a claim nobody here can trace.</p>' : ''));
@@ -621,6 +623,7 @@
     }
 
     var cm = ((model.comparisons && model.comparisons.items) || []).filter(function (x) { return x && x.words && !x.words.error; });
+    var llmNotes = (model.nodes || []).filter(function (n) { return n.noteBy && n.note; }).length;
     if (cm.length) {
       h.push('<h2>Similarities to weigh, not findings</h2><p class="hint">Two groups of wallets put side by side by the analyst: the transactions of one that sit close in time to transactions of the other, how many such pairs chance alone would give, and the habits '
         + 'of the software that signed them. This is what the analyst looked at, in the words of the screen it was read from. A similarity is not a link: many wallets share the common habits, a block holds thousands of transactions, '
@@ -653,6 +656,8 @@
       + (model.money && model.money.beyond ? '<li><b>Where the money is now</b> follows coins, never addresses. When a transaction spent these coins together with others, the exact ledger stops there and says how much of each went in. The part headed <i>Past the mixed spends</i> carries on as a range for each coin: the least is what is left when every satoshi from others sits in that coin, the most is all of the money that went in. It uses no rule for how mixed coins are split, so a wide range is the honest answer where much came in from others, and it is not carried through a CoinJoin-like transaction.</li>' : '')
       + (model.trace ? '<li><b>Routes, hand-offs and open ends</b> follow each coin to the transaction that spent it (never a match of addresses), within what was loaded and on screen. A route is not carried across a service wallet unless there is no other way, and then it says so; a step that merges many inputs is named, because coins of other origins join there. A route shows that the money could have travelled that way, not who controls the wallets between. "No route" and a missing hand-off only mean none was found in the loaded transactions.</li>' : '')
       + '<li>Only loaded transactions can be analysed; loading more can add, change or remove a finding. Names from label packs' + (lk ? ' and from outside look-ups' : '') + ' are third-party claims, shown with the pack or the service they came from.</li>'
+      + (llmNotes || model.suggestionsLeft ? '<li><b>Notes from a language model:</b> ' + (llmNotes ? plural(llmNotes, 'note') + (llmNotes === 1 ? ' here includes' : ' here include') + ' words that a model on the analyst\'s own computer wrote and the analyst kept; each says so beside it, and none is a source.' : '')
+          + (model.suggestionsLeft ? (llmNotes ? ' ' : '') + plural(model.suggestionsLeft, 'note') + ' a model suggested and the analyst did not keep ' + (model.suggestionsLeft === 1 ? 'is' : 'are') + ' not in this report or its embedded data.' : '') + '</li>' : '')
       + (model.fiatNote ? '<li><b>Fiat values</b> are indicative: ' + esc(model.fiatNote) + ' Quote an exchange\'s price for the exact moment where it matters.</li>' : '') + '</ul>');
 
     h.push('<h2>Integrity</h2><p>The evidence data embedded in this file (every vertex and movement above, with where and when it was fetched, and the settings used) has this SHA-256:</p><p class="hash" id="evidence-hash">' + esc(hash) + '</p>'

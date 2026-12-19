@@ -604,3 +604,33 @@ test('comparisons: what is in the embedded evidence is covered by the stated has
   const edited = r.html.replace('A similarity is not a link', 'A similarity is a link');
   assert.notEqual(sha(edited.replace(r.docHash, RP.ZERO)), r.docHash, 'a word changed in the readable section no longer matches the document hash');
 });
+
+// ---- notes from a language model: marked beside the note, counted in the limits, and a proposal nobody kept is not in the report ---------------------
+const bodyOf = (html) => html.replace(/<script type="application\/json"[\s\S]*$/, '');
+
+test('report: a note that includes words a model wrote says so beside it, in the claims and in the limits; the model\'s name is escaped', async () => {
+  const g = sample(); const me = g.nodes.get(ID.addr('me'));
+  me.note = 'paid twice within the hour'; me.noteBy = 'LLM <b>x</b>:20b'; g.nodes.get(ID.addr('shop')).note = 'my own note';
+  const r = await RP.build(modelOf(g, { known: () => null }));
+  const body = bodyOf(r.html);
+  assert.match(body, /paid twice within the hour <span class="hint">\[includes words written by LLM &lt;b&gt;x&lt;\/b&gt;:20b, kept by the analyst\]<\/span>/);
+  assert.ok(!/LLM <b>x/.test(body), 'a hostile name stays text');
+  assert.ok(!/my own note <span class="hint">\[includes/.test(body), 'a note of the analyst\'s has no mark');
+  assert.match(body, /1 note that includes words a language model wrote\./); assert.match(body, /A model&#39;s words are not a source|A model's words are not a source/);
+  assert.match(body, /<b>Notes from a language model:<\/b> 1 note here includes words that a model on the analyst's own computer wrote and the analyst kept; each says so beside it, and none is a source\./);
+  assert.ok(!/not in this report or its embedded data/.test(body), 'no proposal was left out, so nothing is said of one');
+  assert.equal(JSON.parse(/<script type="application\/json" id="hopline-evidence">(.*?)<\/script>/s.exec(r.html)[1]).nodes.find((n) => n.id === ID.addr('me')).noteBy, 'LLM <b>x</b>:20b', 'the mark is in the embedded data, which the hash covers');
+});
+
+test('report: a model\'s notes that were not kept are counted in the limits and nothing else of them is said; with none there is no such line', async () => {
+  const g = sample();
+  const a = await RP.build(modelOf(g, { known: () => null, suggestionsLeft: 2 }));
+  assert.match(bodyOf(a.html), /<b>Notes from a language model:<\/b> 2 notes a model suggested and the analyst did not keep are not in this report or its embedded data\./);
+  const one = await RP.build(modelOf(g, { known: () => null, suggestionsLeft: 1 }));
+  assert.match(bodyOf(one.html), /1 note a model suggested and the analyst did not keep is not in this report/);
+  const none = await RP.build(modelOf(g, { known: () => null }));
+  assert.ok(!bodyOf(none.html).includes('Notes from a language model') && !bodyOf(none.html).includes('words a language model wrote'), 'nothing of a model in a report with none of its words');
+  g.nodes.get(ID.addr('me')).note = 'x'; g.nodes.get(ID.addr('me')).noteBy = 'LLM m';
+  const both = await RP.build(modelOf(g, { known: () => null, suggestionsLeft: 3 }));
+  assert.match(bodyOf(both.html), /1 note here includes words that a model[^<]*wrote and the analyst kept[^<]*\. 3 notes a model suggested and the analyst did not keep are not in this report/);
+});

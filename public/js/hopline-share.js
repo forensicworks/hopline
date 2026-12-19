@@ -15,7 +15,7 @@
  *
  * Whoever opens it loads those transactions from their own data source and gets the picture drawn afresh. It costs about 45 characters
  * for a transaction, so it holds far more than a canvas link, but the reader needs the network. Two things can be added, each only when the sender asks:
- * `l`, the labels and tags (and notes) of the vertices, as [reference, label, tag, note] with the reference the position of a transaction in `t` or the address of a wallet,
+ * `l`, the labels and tags (and notes) of the vertices, as [reference, label, tag, note] with the reference the position of a transaction in `t` or the address of a wallet (a note that includes words a model wrote has a fifth entry, the mark, for example "LLM gpt-oss:20b"),
  * and `trace`, the trace as the workspace file saves it (starting points, the vertices it shows, their places and where each came from, without groups).
  *
  * A transaction the link cuts (it keeps fewer of its inputs or outputs than it has) cannot be analysed by the reader, so it carries the short names of the patterns the sender's analysis
@@ -37,14 +37,14 @@
   var IDS_FORMAT = 'hopline-ids', MAX_IDS = 3000;               // an IDs link: its own format name, and the most transactions one may list (made or opened)
   var IDS_VIEW = ['layout', 'arrange', 'colorBy', 'arrowDir', 'dirPalette', 'sizeBy', 'timeScale', 'focusOn', 'hops'];                    // the settings an IDs link carries; the reader's own checks do the rest
   var HEX64 = /^[0-9a-f]{64}$/, FOCUS_OK = /^(tx|addr):[A-Za-z0-9]{8,120}$/, ADDR_OK = /^[A-Za-z0-9]{8,120}$/;
-  var MAX_LABELS = 6000, LABEL_MAX = 200, TAG_MAX = 60, NOTE_MAX = 4000, MAX_TRACE = 5000;      // what an IDs link may carry besides the ids
+  var MAX_LABELS = 6000, LABEL_MAX = 200, TAG_MAX = 60, NOTE_MAX = 4000, BY_MAX = 80, MAX_TRACE = 5000;      // what an IDs link may carry besides the ids
   var FORMAT = 'hopline-workspace', VERSION = 1;               // the workspace file's own names (HoplineIO): a link carries one, so a test keeps these two honest
   var DEFAULT_LIMIT = 50, MIN_LIMIT = 5, MAX_LIMIT = 500;       // vertices in a link
   var MAX_CHARS = 60000;                                        // the longest link made, after the "#": more than this does not survive chat and mail
   var MAX_FRAGMENT = 200000;                                    // the longest link opened
   var MAX_JSON = 4000000;                                       // the largest text a link may unpack to
   var MAX_NODES_IN = 5000;                                      // the most vertices a link may claim
-  var DROP = ['ext', 'fetchedAt', 'spendsCheckedAt', 'statsAt', 'statsSource', 'source', 'carried'];                       // what other services said, and where and when a vertex was fetched from
+  var DROP = ['ext', 'fetchedAt', 'spendsCheckedAt', 'statsAt', 'statsSource', 'source', 'carried', 'suggestion'];                       // what other services said, and where and when a vertex was fetched from
   var VIEW_KEYS = ['layout', 'arrange', 'colorBy', 'arrowDir', 'dirPalette', 'sizeBy', 'timeScale', 'focus', 'focusOn', 'hops'];          // the parts of the view that make the same picture; the rest is the reader's own
   var TOO_BIG = 'unpacked size over the limit';
 
@@ -83,10 +83,10 @@
   }
 
   // ---- what goes in -----------------------------------------------------------------------------
-  /** A vertex as the link carries it: everything but what other services said about it, where it was fetched from, and (unless asked) the note. */
+  /** A vertex as the link carries it: everything but what other services said about it, where it was fetched from, a note a model proposed and you have not kept, and (unless asked) the note and the mark of the model that wrote part of it. */
   function slim(n, notes) {
     var c = {};
-    Object.keys(n).forEach(function (k) { if (DROP.indexOf(k) < 0 && !(k === 'note' && !notes)) c[k] = n[k]; });
+    Object.keys(n).forEach(function (k) { if (DROP.indexOf(k) < 0 && !((k === 'note' || k === 'noteBy') && !notes)) c[k] = n[k]; });
     return c;
   }
 
@@ -155,11 +155,11 @@
     vertices.forEach(function (id) {
       var n = graph.nodes.get(id);
       if (!n) return;
-      var label = clip(n.label, LABEL_MAX), tag = clip(n.tag, TAG_MAX), note = notes ? clip(n.note, NOTE_MAX) : '';
+      var label = clip(n.label, LABEL_MAX), tag = clip(n.tag, TAG_MAX), note = notes ? clip(n.note, NOTE_MAX) : '', by = note ? clip(n.noteBy, BY_MAX) : '';
       if (!label && !tag && !note) return;
       var ref = n.type === 'tx' ? at.get(id) : n.type === 'addr' && ADDR_OK.test(n.address || '') ? n.address : undefined;
       if (ref === undefined) return;
-      out.push(note ? [ref, label, tag, note] : tag ? [ref, label, tag] : [ref, label]);
+      out.push(by ? [ref, label, tag, note, by] : note ? [ref, label, tag, note] : tag ? [ref, label, tag] : [ref, label]);
     });
     return out.slice(0, MAX_LABELS);
   }
@@ -321,13 +321,13 @@
       if (!ids.length) throw new Error('The link lists no transactions.');
       var of = typeof d.of === 'number' && isFinite(d.of) && d.of >= ids.length ? Math.floor(d.of) : null, labels = [], trace = cleanTrace(d.trace);
       if (Array.isArray(d.l)) d.l.slice(0, MAX_LABELS).forEach(function (e) {              // [reference, label, tag, note]: a position in the list of transactions, or a wallet's address
-        if (!Array.isArray(e) || e.length < 2 || e.length > 4) return;
+        if (!Array.isArray(e) || e.length < 2 || e.length > 5 || (e.length === 5 && !(typeof e[4] === 'string' && /^LLM\b/.test(e[4])))) return;           // a fifth entry is only ever the mark of a model
         var ref = e[0], id = null;
         if (typeof ref === 'number' && ref === Math.floor(ref) && ref >= 0 && ref < d.t.length && typeof d.t[ref] === 'string' && HEX64.test(d.t[ref])) id = 'tx:' + d.t[ref];
         else if (typeof ref === 'string' && ADDR_OK.test(ref)) id = 'addr:' + ref;
         if (!id) return;
-        var label = clip(e[1], LABEL_MAX), tag = clip(e[2], TAG_MAX), note = clip(e[3], NOTE_MAX);
-        if (label || tag || note) labels.push({ id: id, label: label, tag: tag, note: note });
+        var label = clip(e[1], LABEL_MAX), tag = clip(e[2], TAG_MAX), note = clip(e[3], NOTE_MAX), by = note ? clip(e[4], BY_MAX).replace(/\s+/g, ' ').trim() : '';
+        if (label || tag || note) { var one = { id: id, label: label, tag: tag, note: note }; if (by) one.noteBy = by; labels.push(one); }
       });
       return { ids: ids, focus: typeof d.f === 'string' && FOCUS_OK.test(d.f) ? d.f : null, view: idsView(d.view, !!trace), of: of, labels: labels, trace: trace };
     }, function (err) {
