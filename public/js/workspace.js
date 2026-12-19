@@ -4107,7 +4107,7 @@
     if (habitChain.busy.has(key)) { box.appendChild(el('p', { 'class': 'hint', role: 'status', text: 'Reading ' + plural(plan.blocks.length, 'block') + ' from ' + host + ' (' + plural(plan.requests, 'request') + ')\u2026' })); return box; }
     if (res) {
       var head = headline ? headline(res) : ''; if (head) box.appendChild(el('p', { 'class': 'hint', text: head }));
-      box.appendChild(el('p', { 'class': 'hint', text: HB.sampleText(res) + ' A sample of whole blocks, a measurement and not a score: it says what ordinary traffic did around then, not what these wallets did.' }));
+      box.appendChild(el('p', { 'class': 'hint', text: HB.sampleText(res) + ' ' + CHAIN_SAMPLE_NOTE }));
       return box;
     }
     if (err) box.appendChild(el('p', { 'class': 'hint bad', role: 'alert', text: err }));
@@ -4117,45 +4117,38 @@
     box.appendChild(el('p', { 'class': 'hint', text: 'Asks ' + host + ' for ' + plural(plan.blocks.length, 'public block') + ' (' + plan.blocks.join(', ') + '), about ' + plural(plan.requests, 'request') + '. Only block heights and page numbers are sent: no transaction id and no address from this workspace.' }));
     return box;
   }
+  /** The words of a comparison, from the one function the report uses as well (HoplineTiming.describe); `chainRes` is the sample of the chain, or null. */
+  function cmpWords(r, chainRes) {
+    return HoplineTiming.describe(r, { time: S.fmtTime, name: groupName, short: function (t) { return S.shortId(t, 6); }, starts: cmpStartsText,
+                                       chainBit: function (feature, value) { return chainBit(chainRes, feature, value, r.habits.minBase); },
+                                       chainNote: chainRes ? HB.sampleText(chainRes) + ' ' + CHAIN_SAMPLE_NOTE : '' });
+  }
+  var CHAIN_SAMPLE_NOTE = 'A sample of whole blocks, a measurement and not a score: it says what ordinary traffic did around then, not what these wallets did.';
   /** The card of one comparison: who, where each group came from, the pairs close in time between them, how many such pairs chance gives, the habits side by side, and what limits it. */
   function cmpCard(c, r) {
     var box = el('div', { 'class': 'cmpcard' });
     if (r.error) { box.appendChild(el('p', { 'class': 'hint', text: r.error })); box.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', text: 'Remove', onclick: function () { cmpRemove(c); } })])); return box; }
-    var A = r.groups[0], B = r.groups[1], dl = el('dl', { 'class': 'kv' }), sp = r.startingPoints;
-    box.appendChild(el('h4', { text: groupName(A) + '  vs  ' + groupName(B) }));
-    box.appendChild(el('p', { 'class': 'hint', text: 'Two groups side by side: a similarity or a coincidence to weigh, not a finding.' }));
-    kv(dl, 'Signed transactions', A.signed + ' and ' + B.signed + ' (' + S.fmtTime(A.first, false) + ' to ' + S.fmtTime(A.last, false) + ' and ' + S.fmtTime(B.first, false) + ' to ' + S.fmtTime(B.last, false) + ')');
-    kv(dl, 'Starting points', sp.shared.length ? 'both descend from ' + cmpStartsText(sp.shared) + ': a similarity between them does not link two starting points'
-                             : sp.linksTwoTrails ? 'from ' + cmpStartsText(sp.a) + ' and from ' + cmpStartsText(sp.b) + ': this links two starting points' : 'none given');
-    var ex = r.expected, exp = [];
-    if (ex.sameBlock != null) exp.push('about ' + HoplineSameBlock.chanceText(ex.sameBlock).replace(/^about /, '') + ' in the same block');
-    if (ex.closeFirstSeen != null) exp.push('about ' + HoplineSameBlock.chanceText(ex.closeFirstSeen).replace(/^about /, '') + ' first seen within ' + HoplineTiming.DEFAULTS.windowSeconds + ' s');
-    kv(dl, 'Expected by chance', exp.length ? exp.join(' and ') + ' if their transactions were spread at random (activity comes in bursts, so the real chance is higher)' : 'not worked out (no first-seen times and no blocks)');
-    kv(dl, 'Pairs close in time', r.pairs.length ? String(r.pairs.length) : 'none');
+    var A = r.groups[0], B = r.groups[1], dl = el('dl', { 'class': 'kv' }), cardHeights = A.heights.concat(B.heights), chainRes = habitChainResult(cardHeights), w = cmpWords(r, chainRes);
+    box.appendChild(el('h4', { text: w.title }));
+    box.appendChild(el('p', { 'class': 'hint', text: w.intro }));
+    w.facts.forEach(function (f) { kv(dl, f[0], f[1]); });
     box.appendChild(dl);
-    r.pairs.slice(0, 10).forEach(function (p) {
+    w.pairs.forEach(function (p) {
       var ids = p.txids.map(function (t) { return ID.tx(t); }).filter(function (id) { return state.graph.nodes.has(id); });
       var line = el('button', { type: 'button', 'class': 'linkrow', title: 'Select the two transactions', onclick: function () { selectIds(ids, 'transactions of the pair'); } },
-                    [el('span', { text: S.shortId(p.txids[0], 6) + ' \u2194 ' + S.shortId(p.txids[1], 6) + ' \u00B7 ' + p.why.join(' and ') }), el('span', { 'class': 'amt', text: p.gapSeconds + ' s' })]);
+                    [el('span', { text: p.text }), el('span', { 'class': 'amt', text: p.gap })]);
       if (ids.length) lit(line, ids, null);
       box.appendChild(line);
       p.considerations.forEach(function (t) { box.appendChild(el('p', { 'class': 'hint', text: t })); });
     });
-    if (r.pairs.length > 10) box.appendChild(el('div', { 'class': 'hint', text: '\u2026 and ' + (r.pairs.length - 10) + ' more' }));
+    if (w.pairsMore) box.appendChild(el('div', { 'class': 'hint', text: '\u2026 and ' + w.pairsMore + ' more' }));
     box.appendChild(el('span', { 'class': 'lbl', text: 'Habits' }));
-    var cardHeights = A.heights.concat(B.heights), chainRes = habitChainResult(cardHeights);
-    r.habits.rows.forEach(function (x) {
-      var none = x.missing ? 'not known' : 'no single value', left = x.feature + ': ' + (x.a == null ? none : x.a) + ' / ' + (x.b == null ? none : x.b);
-      box.appendChild(el('div', { 'class': 'hint', text: left + (x.missing ? ' \u2014 not known' : x.mixed ? ' \u2014 mixed' : x.same ? ' \u2014 same' + (x.common ? ' (what most wallets do)' : '') + (x.base ? ' \u00B7 ' + HoplineTiming.baseText(x.base, r.habits.minBase) : '') + (x.same ? chainBit(chainRes, x.feature, x.a, r.habits.minBase) : '') : ' \u2014 different') }));
-    });
+    w.habits.forEach(function (t) { box.appendChild(el('div', { 'class': 'hint', text: t })); });
     var cb = r.habits.combination;
-    if (cb) box.appendChild(el('div', { 'class': 'hint', text: 'all three together: ' + HoplineTiming.comboText(cb.a) + (cb.same ? '' : ' / ' + HoplineTiming.comboText(cb.b)) + (cb.same ? ' \u2014 same' + (cb.base ? ' \u00B7 ' + HoplineTiming.baseText(cb.base, r.habits.minBase) : '') + chainBit(chainRes, 'combo', cb.a, r.habits.minBase) : ' \u2014 different') }));
+    if (w.combination) box.appendChild(el('div', { 'class': 'hint', text: w.combination }));
     if (r.habits.rows.some(function (x) { return x.same && x.feature !== 'shape'; }) || (cb && cb.same)) box.appendChild(habitChainControls(cardHeights));
-    r.habits.changeMatches.forEach(function (m) {
-      box.appendChild(el('div', { 'class': 'hint', text: 'Both changed ' + m.feature + ' ' + m.from + ' \u2192 ' + m.to + ' (one between ' + S.fmtTime(m.windowA[0]) + ' and ' + S.fmtTime(m.windowA[1]) + ', the other between ' + S.fmtTime(m.windowB[0]) + ' and ' + S.fmtTime(m.windowB[1])
-                                                    + (m.overlap ? '; the windows overlap' : '; the windows do not overlap') + ')' }));
-    });
-    r.considerations.forEach(function (t) { box.appendChild(el('p', { 'class': 'hint', text: t })); });
+    w.changes.forEach(function (t) { box.appendChild(el('div', { 'class': 'hint', text: t })); });
+    w.considerations.forEach(function (t) { box.appendChild(el('p', { 'class': 'hint', text: t })); });
     var acts = [];
     var allIds = []; r.pairs.forEach(function (p) { p.txids.forEach(function (t) { var id = ID.tx(t); if (state.graph.nodes.has(id) && allIds.indexOf(id) < 0) allIds.push(id); }); });
     if (allIds.length) acts.push(el('button', { type: 'button', text: 'Select the ' + allIds.length + ' transactions of the pairs', onclick: function () { selectIds(allIds, 'transactions of the pairs'); } }));
@@ -4973,11 +4966,14 @@
              licence: m.licence || '', attribution: m.attribution || '', asOf: c.asOf || m.asOf || '', url: k.url || m.sourceUrl || '' };
   }
   /** What to call a signing group in the timing block: the tags and labels of its wallets (the relay peers are left out of it). */
-  function timingLabel(key, g) {
-    var names = [];
-    (g.cluster ? g.cluster.addrs : [key]).forEach(function (id) { var n = state.graph.nodes.get(id); if (n && (n.label || n.tag)) names.push(((n.tag || '') + ' ' + (n.label || '')).trim()); });
-    return names.slice(0, 2).join(' / ');
+  function timingLabelIn(graph) {
+    return function (key, g) {
+      var names = [];
+      (g.cluster ? g.cluster.addrs : [key]).forEach(function (id) { var n = graph.nodes.get(id); if (n && (n.label || n.tag)) names.push(((n.tag || '') + ' ' + (n.label || '')).trim()); });
+      return names.slice(0, 2).join(' / ');
+    };
   }
+  function timingLabel(key, g) { return timingLabelIn(state.graph)(key, g); }
   /** The tags of a group's wallets: a group of VICTIM only is not an actor, and the timing block leaves it out. */
   function timingRole(key, g) {
     var tags = [];
@@ -6440,6 +6436,36 @@
       }) };
     });
   }
+  /**
+   * For the report: the group comparisons of this session, with exactly the numbers of the card on screen, in its words (HoplineTiming.describe), the numbers behind them, and the sample of the chain if one
+   * was read for the same blocks. Only a comparison whose two groups are wholly in the report goes in: no wallet of either hidden, every transaction of either on screen. The others are counted as left
+   * out, so that nothing hidden or off screen is named or counted. A starting point that is hidden is not named. Never more than 10.
+   */
+  function reportComparisons(vis, hid) {
+    if (!cmps.length) return { items: [], off: 0 };
+    var g = state.graph, full = analysis(), shown = HoplineTiming.trailsWithout(timingTrails(), hid);
+    function groupHidden(key) {
+      if (!hid) return false;
+      if (hid.has(key)) return true;
+      var cl = full.clusters.list.filter(function (c) { return c.label === key; })[0];
+      return !!cl && cl.addrs.some(function (a) { return hid.has(a); });
+    }
+    function allShown(key) { var ok = true; g.nodes.forEach(function (n, id) { if (ok && n.type === 'tx' && !vis.nodes.has(id) && HoplineTiming.groupOf(g, full, id) === key) ok = false; }); return ok; }
+    var items = [], off = 0;
+    cmps.forEach(function (c) {
+      var ka = HoplineTiming.groupOf(g, full, c.ids[0]), kb = HoplineTiming.groupOf(g, full, c.ids[1]);
+      if (!ka || !kb || items.length >= 10 || c.ids.some(function (id) { return hid && hid.has(id); }) || groupHidden(ka) || groupHidden(kb) || !allShown(ka) || !allShown(kb)) { off++; return; }
+      var r = HoplineTiming.compareGroups(g, full, ka, kb, { label: timingLabel, trails: shown });
+      if (r.error) { off++; return; }
+      var res = habitChainResult(r.groups[0].heights.concat(r.groups[1].heights)), words = cmpWords(r, res);
+      items.push({ words: words, groups: r.groups.map(function (x) { return { key: x.key, label: x.label, signed: x.signed, first: x.first, last: x.last, wallets: x.wallets, trails: x.trails }; }),
+                   pairs: r.pairs.slice(0, 200).map(function (p) { return { txids: p.txids, why: p.why, gapSeconds: p.gapSeconds, height: p.height }; }), pairCount: r.pairs.length, expected: r.expected,
+                   habits: { rows: r.habits.rows, combination: r.habits.combination, changeMatches: r.habits.changeMatches, canvasTransactions: r.habits.canvasTransactions, minBase: r.habits.minBase },
+                   startingPoints: r.startingPoints, considerations: r.considerations,
+                   chain: res ? { n: res.n, blocks: res.blocks.map(function (b) { return { height: b.height, time: b.time, failed: !!b.failed }; }), source: res.source, at: res.at, requests: res.requests, tally: res.tally } : null });
+    });
+    return { items: items, off: off };
+  }
   /** What a marked period says about a wallet: its deposits before, inside and after, among the transactions of the wallet that are loaded. Null with no period or nothing loaded. */
   function periodSection(n) {
     if (!state.periods.length) return null;
@@ -6895,7 +6921,7 @@
     var an = analysis(), title = LB.cleanText($('reportTitle').value, 120) || 'Hopline investigation report', by = LB.cleanText($('reportBy').value, 80);
     var base = JSON.parse(IO.toJson(g, { only: vis, view: viewState(), source: sourceBase() }));
     var relayOn = !!($('reportRelay') && $('reportRelay').checked);
-    var money = null, zone = null, patterns = null, losses = null, periodsRep = [];                          // computed over what is on screen: the graph of the report is built from its own data
+    var money = null, zone = null, patterns = null, losses = null, periodsRep = [], comparisonsRep = { items: [], off: 0 };                          // computed over what is on screen: the graph of the report is built from its own data
     try {
       var sub = IO.fromJson(JSON.stringify(base)).graph, subAn = AN.analyse(sub, { service: function (a) { return routeHub(ID.addr(a)); } }), onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
       if (onScreen.length) {
@@ -6908,7 +6934,8 @@
       onScreen.forEach(function (id) { if (/^addr:/.test(id) && threats.indexOf(id) < 0 && victims.indexOf(id) < 0) threats.push(id); });
       if (victims.length && threats.length) { var lr = HoplineLosses.find(sub, subAn, { victims: victims, threats: threats }); if (lr.paid.length || lr.returned.length) losses = reportLosses(lr); }
       periodsRep = reportPeriods(sub, threats.concat(victims));
-    } catch (e) { money = zone = patterns = losses = null; periodsRep = []; }
+      comparisonsRep = reportComparisons(vis, hiddenOpt());
+    } catch (e) { money = zone = patterns = losses = null; periodsRep = []; comparisonsRep = { items: [], off: 0 }; }
     var peersLeft = false;                                                                // whether a peer was recorded and then left out, so that the report can say so
     if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
       if (n.type !== 'tx' || !n.ext) return;
@@ -6938,11 +6965,12 @@
                       analysis: { transactions: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped, thresholds: AN.DEFAULTS } };
     if (groups.length) base.evidence.groups = groups;
     if (trace) base.evidence.trace = trace;
+    if (comparisonsRep.items.length) base.evidence.comparisons = { items: comparisonsRep.items, leftOut: comparisonsRep.off };
     var leftOut = reportLeftOut(base);
     base.evidence.coverage = leftOut;
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
     var model = { title: title, preparedBy: by, generated: Date.now(), madeWith: madeWithText(), evidence: base, nodes: base.nodes, edges: base.edges,
-                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, periods: periodsRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
+                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, periods: periodsRep, comparisons: comparisonsRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
                   dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
     return RP.build(model).then(function (r) {

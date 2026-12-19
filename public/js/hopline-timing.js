@@ -398,5 +398,52 @@
              startingPoints: { a: ta, b: tb, shared: sharedStarts, linksTwoTrails: ta.length > 0 && tb.length > 0 && sharedStarts.length === 0 }, considerations: cons };
   }
 
-  return { build: build, compareGroups: compareGroups, groupOf: groupOf, canvasTally: canvasTally, newTally: newTally, addToTally: addToTally, baseOf: baseOf, comboKey: comboKey, baseText: baseText, comboText: comboText, DEFAULTS: DEFAULTS, NOTES: NOTES };
+  /** The trails (transaction id -> starting points it descends from) without the starting points in `hidden` (a Set, or null): a starting point that is hidden is not named. null stays null. */
+  function trailsWithout(trails, hidden) {
+    if (!(trails instanceof Map)) return null;
+    if (!hidden || !hidden.size) return trails;
+    var out = new Map();
+    trails.forEach(function (list, id) { var keep = list.filter(function (s) { return !hidden.has(s); }); if (keep.length) out.set(id, keep); });
+    return out;
+  }
+
+  /**
+   * The words of one comparison (what compareGroups returned), the same for the card on screen and for the report, so that the two cannot drift apart. Only text and numbers come out.
+   * `o` supplies what depends on the page: time(unix, withTime) and name(group) and short(txid) and starts(list) are the formatters of the screen; chainBit(feature, value) is what to add to a habit
+   * line once the chain was sampled (or ''); chainNote is the sentence about that sample (or ''); maxPairs is how many pairs are written out (10).
+   */
+  function describe(r, o) {
+    o = o || {};
+    if (!r || r.error) return { error: r && r.error ? r.error : 'There is no comparison.' };
+    var time = o.time || String, name = o.name || function (g) { return g.key; }, short = o.short || String, starts = o.starts || function (a) { return a.join(', '); };
+    var chance = function (e) { return SB && SB.chanceText ? SB.chanceText(e) : 'about ' + round3(e); };
+    var chainBit = o.chainBit || function () { return ''; }, maxPairs = typeof o.maxPairs === 'number' ? o.maxPairs : 10;
+    var A = r.groups[0], B = r.groups[1], sp = r.startingPoints, ex = r.expected, h = r.habits, exp = [];
+    if (ex.sameBlock != null) exp.push('about ' + chance(ex.sameBlock).replace(/^about /, '') + ' in the same block');
+    if (ex.closeFirstSeen != null) exp.push('about ' + chance(ex.closeFirstSeen).replace(/^about /, '') + ' first seen within ' + DEFAULTS.windowSeconds + ' s');
+    var facts = [
+      ['Signed transactions', A.signed + ' and ' + B.signed + ' (' + time(A.first, false) + ' to ' + time(A.last, false) + ' and ' + time(B.first, false) + ' to ' + time(B.last, false) + ')'],
+      ['Starting points', sp.shared.length ? 'both descend from ' + starts(sp.shared) + ': a similarity between them does not link two starting points'
+                          : sp.linksTwoTrails ? 'from ' + starts(sp.a) + ' and from ' + starts(sp.b) + ': this links two starting points' : 'none given'],
+      ['Expected by chance', exp.length ? exp.join(' and ') + ' if their transactions were spread at random (activity comes in bursts, so the real chance is higher)' : 'not worked out (no first-seen times and no blocks)'],
+      ['Pairs close in time', r.pairs.length ? String(r.pairs.length) : 'none']
+    ];
+    var pairs = r.pairs.slice(0, maxPairs).map(function (p) {
+      return { txids: p.txids.slice(), text: short(p.txids[0]) + ' \u2194 ' + short(p.txids[1]) + ' \u00B7 ' + p.why.join(' and '), why: p.why.join(' and '), gap: p.gapSeconds + ' s', considerations: p.considerations.slice() };
+    });
+    var habits = h.rows.map(function (x) {
+      var none = x.missing ? 'not known' : 'no single value', left = x.feature + ': ' + (x.a == null ? none : x.a) + ' / ' + (x.b == null ? none : x.b);
+      return left + (x.missing ? ' \u2014 not known' : x.mixed ? ' \u2014 mixed' : x.same ? ' \u2014 same' + (x.common ? ' (what most wallets do)' : '') + (x.base ? ' \u00B7 ' + baseText(x.base, h.minBase) : '') + (x.same ? chainBit(x.feature, x.a) : '') : ' \u2014 different');
+    });
+    var cb = h.combination;
+    var combination = cb ? 'all three together: ' + comboText(cb.a) + (cb.same ? '' : ' / ' + comboText(cb.b)) + (cb.same ? ' \u2014 same' + (cb.base ? ' \u00B7 ' + baseText(cb.base, h.minBase) : '') + chainBit('combo', cb.a) : ' \u2014 different') : '';
+    var changes = h.changeMatches.map(function (m) {
+      return 'Both changed ' + m.feature + ' ' + m.from + ' \u2192 ' + m.to + ' (one between ' + time(m.windowA[0]) + ' and ' + time(m.windowA[1]) + ', the other between ' + time(m.windowB[0]) + ' and ' + time(m.windowB[1])
+           + (m.overlap ? '; the windows overlap' : '; the windows do not overlap') + ')';
+    });
+    return { title: name(A) + '  vs  ' + name(B), intro: 'Two groups side by side: a similarity or a coincidence to weigh, not a finding.', facts: facts, pairs: pairs, pairsMore: Math.max(0, r.pairs.length - pairs.length),
+             habits: habits, combination: combination, changes: changes, considerations: r.considerations.slice(), chainNote: o.chainNote || '' };
+  }
+
+  return { build: build, compareGroups: compareGroups, describe: describe, trailsWithout: trailsWithout, groupOf: groupOf, canvasTally: canvasTally, newTally: newTally, addToTally: addToTally, baseOf: baseOf, comboKey: comboKey, baseText: baseText, comboText: comboText, DEFAULTS: DEFAULTS, NOTES: NOTES };
 }));
