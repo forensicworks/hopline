@@ -49,7 +49,8 @@ jobs:
       # find their controls. Carlito has the same letter widths as Calibri; fontconfig answers a request for Calibri with it.
       - name: Install the font the pages are drawn with
         run: |
-          sudo apt-get update -qq
+          # the runner image also lists other vendors' package sources, and one of them can answer 403 for a moment: that must not fail the run, only a font that cannot be installed
+          sudo apt-get update -qq || sudo apt-get update -qq || echo "apt-get update had errors: going on with the package lists that were read"
           sudo apt-get install -y -qq fonts-crosextra-carlito
           fc-match Calibri
 

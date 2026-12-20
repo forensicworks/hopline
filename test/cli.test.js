@@ -383,3 +383,74 @@ test('summary: a wallet that two packs name differently carries listsDisagree, a
   assert.equal('listsDisagree' in w.find((e) => e.address === y).known, false, 'one exchange worded two ways');
   assert.ok(run(['prompt', file, '--task', 'triage', '--packs', folder]).out.includes('wallets[].known.listsDisagree'), 'the prompt tells the model it is untrusted text');
 });
+
+// ---- whatsnew: what a later workspace holds that an earlier one did not ----------------------------------
+const wnTid = (n) => n.toString(16).padStart(64, '0');
+const wnAdr = (name) => 'bc1q' + name.padEnd(20, 'x');
+function wnTx(n, ins, outs, at) {
+  const vin = ins.map(([p, vout, who, value]) => ({ txid: wnTid(p), vout, sequence: 4294967293, is_coinbase: false, prevout: { scriptpubkey_address: wnAdr(who), scriptpubkey_type: 'v0_p2wpkh', value } }));
+  return { txid: wnTid(n), fee: 100, weight: 800, version: 2, locktime: 0, status: { confirmed: true, block_height: 1000, block_time: 1700000000 + at }, vin,
+           vout: outs.map(([who, value]) => ({ scriptpubkey_address: wnAdr(who), scriptpubkey_type: 'v0_p2wpkh', value })) };
+}
+function wnFiles() {
+  const g = new Graph();
+  const t1 = wnTx(1, [[200, 0, 'src', 100000]], [['aa', 50000], ['bb', 40000]], 0);
+  g.addTx(t1); g.addOutspends(t1.txid, [{ spent: false }, { spent: false }]);
+  g.nodes.get(ID.addr(wnAdr('aa'))).tag = 'THREAT';
+  const earlier = path.join(dir, 'wn-earlier.json'), later = path.join(dir, 'wn-later.json');
+  fs.writeFileSync(earlier, IO.toJson(g, {}));
+  const t2 = wnTx(2, [[1, 0, 'aa', 50000]], [['hit', 30000], ['chg', 19000]], 3600);
+  g.addTx(t2); g.addOutspends(t2.txid, [{ spent: false }, { spent: false }]);
+  g.nodes.get(ID.addr(wnAdr('hit'))).label = 'HitBTC deposit';
+  fs.writeFileSync(later, IO.toJson(g, {}));
+  return { earlier, later };
+}
+
+test('whatsnew lists what the later file holds that the earlier one did not, as JSON with the words beside it', () => {
+  const { earlier, later } = wnFiles(), r = run(['whatsnew', earlier, later]);
+  assert.equal(r.code, 0, r.err);
+  const j = r.json();
+  assert.equal(j.counts.tx, 1);
+  assert.equal(j.counts.moved, 1);
+  assert.equal(j.moved[0].txid, wnTid(2));
+  assert.equal(j.moved[0].fromAmount, 50000);
+  assert.equal(j.moved[0].tracked, true, 'THREAT is the later file\'s own tag on the wallet that moved');
+  assert.deepEqual(j.holds.map((x) => x.amount), [30000, 19000]);
+  assert.ok(j.lines.some((l) => /0\.0005 BTC from THREAT/.test(l) && /HitBTC deposit/.test(l)), j.lines.join('\n'));
+  assert.ok(!r.out.includes('wn-earlier') && !r.out.includes('wn-later'), 'no file name in the output: it may name a client');
+  assert.match(j.baseline.label, /^the file made \d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
+});
+
+test('whatsnew --text and --csv give the same entries as text and as rows', () => {
+  const { earlier, later } = wnFiles();
+  const t = run(['whatsnew', earlier, later, '--text']);
+  assert.equal(t.code, 0);
+  assert.match(t.out, /^New since the file made .*: 1 transactions, 2 wallets\n/);
+  assert.match(t.out, /Money moved from wallets that were already here \(1\)/);
+  assert.match(t.out, /New wallets that hold unspent coins \(2\)/);
+  const c = run(['whatsnew', earlier, later, '--csv']);
+  assert.equal(c.code, 0);
+  const rows = c.out.trim().split('\r\n');
+  assert.equal(rows[0], 'group,time_utc,txid,wallets_before,amount_btc,to,tracked,note');
+  assert.equal(rows.length, 1 + 1 + 2, 'the header, the move and the two wallets that hold coins');
+  assert.match(rows[1], /^moved,2023-11-14 23:13 UTC,0{63}2,THREAT /);
+});
+
+test('whatsnew with the same file twice has nothing new, and it refuses what it cannot compare', () => {
+  const { earlier, later } = wnFiles();
+  const same = run(['whatsnew', later, later]);
+  assert.equal(same.code, 0);
+  assert.equal(same.json().empty, true);
+  assert.match(run(['whatsnew', earlier]).err, /earlier file and then the later one/);
+  assert.equal(run(['whatsnew', earlier]).code, 2);
+  assert.match(run(['whatsnew', '-', '-']).err, /Only one of the two can be read from standard input/);
+  assert.match(run(['whatsnew', earlier, later, '--text', '--csv']).err, /not both/);
+  assert.match(run(['whatsnew', earlier, path.join(dir, 'missing.json')]).err, /no such file/);
+  const fromInput = run(['whatsnew', '-', later], { input: fs.readFileSync(earlier, 'utf8') });
+  assert.equal(fromInput.code, 0, fromInput.err);
+  assert.equal(fromInput.json().counts.tx, 1, 'the earlier file can come from standard input');
+});
+
+test('whatsnew is in the usage text', () => {
+  assert.match(run(['help']).out, /whatsnew\s+<earlier\.json> <later\.json>/);
+});
