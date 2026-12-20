@@ -95,6 +95,7 @@ def test_the_request_limit_cuts_the_look_up_and_the_button_says_so(tpage, mock):
     assert [p for _, p in mock.requests if p.startswith("/tx/")] == ["/tx/" + tid(82)], "the biggest coin first (x2 is 40,000)"
     assert loaded(tpage, 82) and not loaded(tpage, 81)
     assert "Not looked at yet · 1 input · 0.00028500 BTC" in text(tpage)
+    assert "1 more transaction lies further back, beyond the ones above." in text(tpage), "transaction 94 made the coin behind 82's input"
 
 
 def test_a_row_selects_the_wallets_of_its_inputs_that_are_on_screen(tpage, mock):

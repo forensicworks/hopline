@@ -6238,7 +6238,7 @@
     acts.push(el('button', { type: 'button', text: 'Copy table', title: 'Every input with its group, tab separated', onclick: function () { copy(SRC.text(r), 'the table of inputs'); } }));
     acts.push(el('button', { type: 'button', text: 'Download CSV', onclick: function () { download('hopline-sources-' + S.shortId(n.txid, 6) + '-' + new Date().toISOString().slice(0, 10) + '.csv', '\ufeff' + SRC.csv(r), 'text/csv;charset=utf-8'); } }));
     box.appendChild(el('div', { 'class': 'insp-actions' }, acts));
-    if (fr && r.further) box.appendChild(el('p', { 'class': 'hint', text: plural(r.further, 'more transaction') + ' lie further back, beyond the ones above.' }));
+    if (fr && r.further) box.appendChild(el('p', { 'class': 'hint', text: plural(r.further, 'more transaction') + (r.further === 1 ? ' lies' : ' lie') + ' further back, beyond the ones above.' }));
     return box;
   }
 
