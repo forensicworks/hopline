@@ -10,6 +10,7 @@
  *   node tools/hopline-cli.js handoffs   workspace.json [--ref R] [--csv]  where the trails meet a service wallet, as JSON or CSV (from every starting point, or from R)
  *   node tools/hopline-cli.js route      workspace.json --from A --to B    the route the money took from one wallet or transaction to another (exit code 1 if none)
  *   node tools/hopline-cli.js whatsnew   earlier.json later.json [--text|--csv]  what the later workspace holds that the earlier one did not: money moved from wallets that were already there, coins now spent, new payments, new wallets that hold coins
+ *   node tools/hopline-cli.js sources    workspace.json <txid> [--ref R] [--text|--csv]   where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet
  *   node tools/hopline-cli.js prompt     workspace.json --task triage|narrative|explain|challenge|ask|next [--focus <ref>] [--question "..."] [--max-rows 60] [--actions] [--json]
  *   node tools/hopline-cli.js check      workspace.json answer.txt         which ids an answer cites that are not in the evidence (exit code 1 if any)
  *   node tools/hopline-cli.js actions    workspace.json answer.txt         the actions in the answer's block, checked against the workspace and worded as the page words them (exit code 1 if there is no readable block)
@@ -26,7 +27,7 @@ var fs = require('fs'), path = require('path');
 var JS = path.join(__dirname, '..', 'public', 'js');
 var IO = require(path.join(JS, 'hopline-io.js')), AN = require(path.join(JS, 'hopline-analysis.js')), DT = require(path.join(JS, 'hopline-detections.js')), AS = require(path.join(JS, 'hopline-assist.js'));
 var LB = require(path.join(JS, 'hopline-labels.js')), PK = require(path.join(JS, 'hopline-packs.js')), RT = require(path.join(JS, 'hopline-route.js')), TM = require(path.join(JS, 'hopline-timing.js'));
-var MD = require(path.join(JS, 'hopline-model.js')), TG = require(path.join(JS, 'hopline-tags.js')), WN = require(path.join(JS, 'hopline-whatsnew.js')), XT = require(path.join(JS, 'hopline-external.js'));
+var MD = require(path.join(JS, 'hopline-model.js')), TG = require(path.join(JS, 'hopline-tags.js')), WN = require(path.join(JS, 'hopline-whatsnew.js')), XT = require(path.join(JS, 'hopline-external.js')), MN = require(path.join(JS, 'hopline-money.js')), SR = require(path.join(JS, 'hopline-sources.js'));
 
 function fail(msg, code) { process.stderr.write('hopline: ' + msg + '\n'); process.exit(code || 2); }
 
@@ -46,6 +47,7 @@ function usage() {
     '  handoffs   <workspace.json> [--ref R] [--csv]     where the trail meets a service wallet or a wallet a sanctions or ransomware list names, as JSON or CSV',
     '  route      <workspace.json> --from A --to B       the route the money took from one wallet or transaction to another (exit code 1 if there is none)',
     '  whatsnew   <earlier.json> <later.json> [--text|--csv]  what the later workspace holds that the earlier one did not: money moved from wallets that were already there, coins now spent, new payments, new wallets that hold coins (JSON, readable text or CSV)',
+    '  sources    <workspace.json> <txid> [--ref R] [--text|--csv]  where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet',
     '',
     'A file name of - reads standard input. Options: --known <file>, --packs <folder>, --with <id,id>, --no-packs, --no-known, --generated <ISO time>, --compact, --with-peers (relay peers in the timing block).',
     'For trace, handoffs and route a wallet is an address and a transaction a 64-character id; --ref defaults to the first starting point saved in the file (the hand-offs of trace and handoffs run from every starting point saved in the file unless --ref names one, and each row says which one: from).',
@@ -120,6 +122,9 @@ function load(args) {
   var an = AN.analyse(loaded.graph, { known: function (a) { var n = loaded.graph.nodes.get('addr:' + a); return !!(n && (n.label || n.tag)) || !!(knownFn && knownFn(a)); } });
   return { graph: loaded.graph, an: an, known: knownFn, view: loaded.view, sources: sources };
 }
+
+/** One group of the sources result without its rows (they are listed once, with their status). */
+function groupOut(g) { return { count: g.count, sats: g.sats, least: g.lo, most: g.hi }; }
 
 /** A wallet or a transaction named on the command line: an address, a 64-character id, or a vertex id (addr:... / tx:...). null when it is not in the workspace. */
 function vertexOf(graph, ref) {
@@ -279,6 +284,25 @@ function main(argv) {
     print(args, { route: { from: route.from, to: route.to, hops: route.hops, vertices: route.vertices, edges: route.edges, transactions: route.txs, firstTime: route.first, lastTime: route.last,
                            steps: route.steps.map(function (st) { return { txid: st.txid, time: st.time, inputs: st.nIn, outputs: st.nOut, coinSats: st.coinOut, mergesManyInputs: st.merges }; }),
                            acrossServiceWallets: route.viaHub, note: 'Each step is the transaction that spent the coin before it; it does not say who controls the wallets between.' } });
+    return 0;
+  }
+  if (cmd === 'sources') {
+    ctx = load(args);
+    if (!args._[2]) fail('Name the transaction: sources <workspace.json> <txid>.');
+    var sv = vertexOf(ctx.graph, args._[2]), stx = sv && ctx.graph.nodes.get(sv);
+    if (!stx || stx.type !== 'tx') fail('"' + args._[2] + '" is not a transaction in the workspace.');
+    var st = trailOf(args, ctx, false);
+    if (!st.starts || !st.starts.length) fail('There is no starting point: name one with --ref (a wallet address or a transaction id). A workspace saved from a trace has its starting point.');
+    var mixed = function (txid) { var r = ctx.an && ctx.an.tx ? ctx.an.tx.get(MD.ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin' || f.sweep === true; })); };
+    var led = MN.where(ctx.graph, st.starts, { stop: st.name, through: true, mix: mixed });
+    var res = SR.of(ctx.graph, stx.txid, { share: led.shareOf, name: function (id) { return st.name(id) || ''; } });
+    if (!res) fail('The transaction ' + stx.txid + ' is not loaded in the workspace (or it is a coinbase): there are no inputs to sort.');
+    if (args.flags.csv) { process.stdout.write(SR.csv(res)); return 0; }
+    if (args.flags.text) { process.stdout.write(SR.text(res) + '\n'); return 0; }
+    print(args, { transaction: res.txid, time: res.time, total: res.total, inputs: res.nIn, shown: res.shown, missing: res.missing, depth: res.depth, closes: res.closes,
+                  groups: { trail: groupOut(res.trail), mixed: groupOut(res.mixed), looked: groupOut(res.looked), open: groupOut(res.open) }, names: res.names,
+                  frontier: res.frontier, further: res.further, rows: res.inputs,
+                  note: 'Not looked at yet says nothing about where those coins came from. "trail" is money the ledger followed from the starting point; "mixed" may hold some of it (least to most); "looked" means the funding transaction is loaded and no coin of the starting point was found within the stated steps back.' });
     return 0;
   }
   fail('Unknown command "' + cmd + '". Try: node tools/hopline-cli.js help');

@@ -41,7 +41,7 @@
     opts = opts || {};
     var stop = opts.stop, max = opts.max || MAX_COINS;
     var refs = new Set((Array.isArray(refIds) ? refIds : [refIds]).filter(function (id) { return typeof id === 'string' && graph.nodes.has(id); }));
-    var coins = new Map(), pending = [], seeds = [], candidates = new Map(), expanded = new Set(), truncated = false;
+    var coins = new Map(), pending = [], seeds = [], candidates = new Map(), expanded = new Set(), truncated = false, shareMap = null;
     var out = { refs: Array.from(refs), received: 0, coins: 0, truncated: false, resting: bucket(), unchecked: bucket(), movedOn: bucket(), named: bucket(),
                 mixed: { count: 0, sats: 0, foreign: 0, rows: [] }, gap: { count: 0, sats: 0, rows: [] }, fees: 0, txs: 0, followed: [], sum: 0, off: 0, closes: true, beyond: null };
     function bucket() { return { count: 0, sats: 0, rows: [] }; }
@@ -147,6 +147,7 @@
      */
     function through() {
       var mixTx = typeof opts.mix === 'function' ? opts.mix : null, shares = new Map();
+      shareMap = shares;
       function rb() { return { count: 0, lo: 0, hi: 0, rows: [] }; }
       var b = { trail: out.mixed.sats, txs: 0, followed: [], resting: rb(), unchecked: rb(), movedOn: rb(), named: rb(), gap: rb(), stopped: rb(), fees: { lo: 0, hi: 0 }, truncated: false };
       coins.forEach(function (e, k) { shares.set(k, { lo: e.amount, hi: e.amount }); });           // what is certain: the coins of the exact ledger are all trail money
@@ -225,6 +226,12 @@
       return b;
     }
     out.beyond = opts.through && out.mixed.count ? through() : null;
+    /** How much of one coin is money that came from the reference: { lo, hi, exact } (exact: a coin the ledger followed, all of it), a range past a mixed spend (opts.through), or null. Not part of the result's data (it is a function). */
+    Object.defineProperty(out, 'shareOf', { enumerable: false, value: function (txid, vout) {
+      var k = coinKey(txid, vout), c = coins.get(k), sh = shareMap && shareMap.get(k);
+      if (c) return { lo: c.amount, hi: c.amount, exact: true };
+      return sh && sh.hi > 0 ? { lo: sh.lo, hi: sh.hi, exact: false } : null;
+    } });
     return out;
   }
 

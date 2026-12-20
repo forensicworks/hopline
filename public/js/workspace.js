@@ -6182,6 +6182,66 @@
   }
 
   /** Patterns, the change guess and the common-input link for one transaction, in the details panel. */
+  // ---- where the money that went into one transaction came from (HoplineSources) -------------------
+  var SRC = HoplineSources, sourcesMemo = { w: null, key: '', res: null };
+  /** The inputs of one transaction sorted by what the loaded transactions say about the coin each spends (HoplineSources.of), or null without a reference that has money or for a transaction that is not loaded. */
+  function sourcesOf(txid) {
+    var w = moneyNow(); if (!w) return null;
+    var key = txid + '|' + labelsSig() + '|' + state.knownVersion;
+    if (sourcesMemo.w !== w || sourcesMemo.key !== key) { sourcesMemo.w = w; sourcesMemo.key = key; sourcesMemo.res = SRC.of(state.graph, txid, { share: w.shareOf, name: function (id) { return stopName(id) || ''; } }); }
+    return sourcesMemo.res;
+  }
+  /** What looking further changed, in words. */
+  function sourcesChange(a, b) {
+    if (!a || !b) return '';
+    return 'From the starting point: ' + plural(b.trail.count, 'input') + ' (' + a.trail.count + ' before); may include it: ' + b.mixed.count + ' (' + a.mixed.count + '); not looked at yet: ' + b.open.count + ' (' + a.open.count + ').';
+  }
+  /** Load the transactions that made the coins nobody has looked at, the biggest first, within the request limit of the Auto-expand settings. They are loaded, not shown on the canvas. */
+  function sourcesLookUp(txid, fr) {
+    var cap = Math.min(fr.txids.length, state.auto.maxReq), ids = fr.txids.slice(0, cap), before = sourcesOf(txid), said = '';
+    return run('Look up what funded ' + S.shortId(txid, 6), function () {
+      return state.explorer.loadMany(ids, cap, false).then(function (r) {
+        state.graph.refreshDerived(); state.moneyRev = (state.moneyRev || 0) + 1; said = sourcesChange(before, sourcesOf(txid));
+        return r;
+      });
+    }, { maxRequests: state.auto.maxReq, note: function () { return said; } }).then(function (r) { updateFindings(); showInspector(); return r; });
+  }
+  function sourcesSection(n) {
+    var r = n.loaded && !n.coinbase ? sourcesOf(n.txid) : null;
+    if (!r || !r.shown) return null;
+    var names = routeStarts().map(routeName).join(', '), box = el('div', { 'class': 'insp-section', 'data-sources': '1' }, [el('span', { 'class': 'lbl', text: 'Where its money came from' })]);
+    function btc(sats) { return S.fmtBtc(sats) + ' BTC'; }
+    box.appendChild(el('p', { 'class': 'hint', text: plural(r.nIn, 'input') + ' put ' + btc(r.total) + ' into this transaction. Each input is sorted by what the loaded transactions say about the coin it spends, measured from ' + names + '. Not a finding: it is what is loaded, and "not looked at" is not "not from there".' }));
+    var list = el('div', { 'class': 'linkrows' });
+    function group(key, label, color, tip, amountText) {
+      var g = r[key]; if (!g.count) return;
+      var ids = [], seen = {}; r.inputs.forEach(function (x) { if (x.status === key && !seen[x.id]) { seen[x.id] = 1; ids.push(x.id); } });
+      var dot = el('span', { text: '● ' }); dot.style.color = color;
+      var b = el('button', { type: 'button', 'class': 'linkrow', 'data-sources-group': key, title: tip + ' Select these ' + plural(ids.length, 'wallet') + '.', onclick: function () { selectIds(ids, 'input wallets (' + label.toLowerCase() + ')'); } },
+        [el('span', { text: '' }, [dot, label + ' · ' + plural(g.count, 'input') + ' · ' + (amountText || btc(g.sats))])]);
+      list.appendChild(b);
+    }
+    group('trail', 'From the starting point', '#3ddc97', 'The ledger followed all of each of these coins from the starting point.');
+    group('mixed', 'May include it', '#f2c94c', 'Its money was mixed with others\' on the way, or lies behind a spend that gave no range: part of the coin can be the starting point\'s.',
+          r.mixed.count ? btc(r.mixed.sats) + ', of which ' + (r.mixed.lo === r.mixed.hi ? btc(r.mixed.hi) : S.fmtBtc(r.mixed.lo) + ' to ' + btc(r.mixed.hi)) + ' can be the starting point\'s' : '');
+    group('looked', 'Looked at, none found', '#4da3ff', 'The transaction that made each coin is loaded and no coin of the starting point was found within ' + plural(r.depth, 'step') + ' back.');
+    group('open', 'Not looked at yet', '#9aa3ad', 'The transaction that made each coin is not loaded: nothing is known about where it came from.');
+    box.appendChild(list);
+    if (r.missing.count || r.missing.sats) box.appendChild(el('p', { 'class': 'hint', text: plural(r.missing.count, 'input') + (r.missing.sats ? ' (' + btc(r.missing.sats) + ')' : '') + ' of this transaction are not in the graph: it is only partly loaded.' }));
+    if (r.names.length) box.appendChild(el('p', { 'class': 'hint', text: 'Wallets with a name: ' + r.names.slice(0, 4).map(function (x) { return x.label + ' × ' + x.count + ' (' + btc(x.sats) + ')'; }).join(', ') + (r.names.length > 4 ? ' …' : '') + '.' }));
+    var fr = r.frontier, acts = [];
+    if (fr) {
+      var cap = Math.min(fr.txids.length, state.auto.maxReq), host = state.client ? hostOf(state.client.base) : 'the data source';
+      acts.push(el('button', { type: 'button', 'data-sources-lookup': '1', text: (fr.level ? 'Look one step further back: ' : 'Look up ') + plural(cap, 'transaction') + (cap < fr.txids.length ? ' of ' + fr.txids.length : ''),
+        title: 'Asks ' + host + ' for ' + plural(cap, 'transaction') + ', one request each (at most ' + state.auto.maxReq + ': the request limit under Auto-expand), the biggest coins first. They are loaded, not drawn.', onclick: function () { sourcesLookUp(n.txid, fr); } }));
+    }
+    acts.push(el('button', { type: 'button', text: 'Copy table', title: 'Every input with its group, tab separated', onclick: function () { copy(SRC.text(r), 'the table of inputs'); } }));
+    acts.push(el('button', { type: 'button', text: 'Download CSV', onclick: function () { download('hopline-sources-' + S.shortId(n.txid, 6) + '-' + new Date().toISOString().slice(0, 10) + '.csv', '\ufeff' + SRC.csv(r), 'text/csv;charset=utf-8'); } }));
+    box.appendChild(el('div', { 'class': 'insp-actions' }, acts));
+    if (fr && r.further) box.appendChild(el('p', { 'class': 'hint', text: plural(r.further, 'more transaction') + ' lie further back, beyond the ones above.' }));
+    return box;
+  }
+
   function txAnalysisSection(n) {
     if (!n.loaded) return null;
     var r = analysis().tx.get(n.id), v = AN.txView(state.graph, n.id), parts = [], ch = r && r.change;
@@ -6219,6 +6279,7 @@
         parts.push(el('div', { 'class': 'insp-section' }, [el('span', { 'class': 'lbl', text: 'Address link' }), el('p', { 'class': 'hint', text: text }), btn ? el('div', { 'class': 'insp-actions' }, [btn]) : null]));
       }
     }
+    var from = sourcesSection(n); if (from) parts.push(from);
     return parts;
   }
 
