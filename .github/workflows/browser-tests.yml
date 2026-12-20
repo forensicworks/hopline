@@ -44,6 +44,15 @@ jobs:
         with:
           python-version: "3.13"
 
+      # The pages ask for Calibri, which Ubuntu does not have, and the tests were written on a machine that does. Without it the fallback font is
+      # wider, the Trace bar does not fit on a row and moves its Arrange menu and more into the "..." menu (fitBar), and about sixty tests cannot
+      # find their controls. Carlito has the same letter widths as Calibri; fontconfig answers a request for Calibri with it.
+      - name: Install the font the pages are drawn with
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-crosextra-carlito
+          fc-match Calibri
+
       - name: Install the test tools and Firefox
         run: |
           python -m pip install --quiet pytest pytest-rerunfailures playwright
