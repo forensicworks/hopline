@@ -4,7 +4,9 @@
  * A deposit that sweeps hundreds of inputs (a service emptying its deposit addresses) holds a little money from the case and a lot from everybody else. `of` takes the inputs of one
  * transaction and sorts each by what the graph knows about the coin it spends, and says plainly where it knows nothing:
  *
- *   trail    the coin is one the money ledger (HoplineMoney.where) followed from the reference: all of it is money that came from the starting point, to the satoshi
+ *   trail    the coin is one the money ledger (HoplineMoney.where) followed from the reference: all of it is money that came from the starting point, to the satoshi. So is a coin made by a
+ *            transaction whose every input is such a coin (or made in turn by one), within `depth` steps: the ledger stops at a wallet with a name and does not follow what that wallet spent,
+ *            but a transaction that took in nothing else made nothing else (`via` marks these)
  *   mixed    the coin may hold money from the reference but not all of it: the ledger carried a range through a spend that mixed it with others (`lo` to `hi`), or a coin of the reference lies
  *            further back behind a spend the ledger gave no range for (then `lo` is 0 and `hi` the whole coin: nothing is known beyond "it can")
  *   looked   the transaction that made the coin is loaded, and no coin of the reference was found behind it within `depth` steps back. This is what was looked at, not a finding that the money
@@ -32,7 +34,8 @@
    * Where the inputs of `txid` came from. `o`: share(txid, vout) -> { lo, hi, exact } | null (HoplineMoney's result.shareOf), name(vertexId) -> a name or '' for a wallet,
    * depth (default 3), maxTx (default 5000). Returns null for a transaction that is not loaded or has no inputs to speak of (a coinbase).
    * { txid, time, total (what went in, sats), nIn (inputs the transaction has), shown (inputs the graph holds), missing { count, sats } (inputs it does not hold),
-   *   trail, mixed, looked, open: { count, sats, lo, hi (mixed only), rows (the biggest KEEP_ROWS) }, inputs: every input [{ vin, id, address, amount, label, status, lo, hi, prev { txid, vout }, openBelow, reached }] biggest first,
+   *   trail, mixed, looked, open: { count, sats, lo, hi (mixed only), via (trail only: made only of the reference's coins past a wallet the ledger did not follow), rows (the biggest KEEP_ROWS) },
+   *   inputs: every input [{ vin, id, address, amount, label, status, lo, hi, prev { txid, vout }, openBelow, reached, via }] biggest first,
    *   names: [{ label, count, sats }] (the wallets that have a name, biggest first), frontier: null | { level, txids, coins, sats }, further (transactions beyond the frontier that nobody looked at, a count),
    *   closes (the groups and `missing` add up to `total`), depth (steps back that were searched), cut (the search stopped at its bound of visited transactions) }
    */
@@ -43,22 +46,27 @@
     var share = typeof o.share === 'function' ? o.share : function () { return null; };
     var name = typeof o.name === 'function' ? o.name : function () { return ''; };
     var depth = typeof o.depth === 'number' ? Math.max(0, o.depth) : DEPTH, maxTx = o.maxTx || MAX_TX, visited = 0, cut = false;
+    function over() { if (visited++ >= maxTx) { cut = true; return true; } return false; }                  // the bound on loaded transactions visited while searching
 
     function inputsOf(id) { return graph.edgesOf(id).filter(function (e) { return e.kind === 'in' && e.target === id && e.prev && e.prev.txid != null; }); }
     function loaded(t) { var n = graph.nodes.get(ID.tx(t)); return !!(n && n.type === 'tx' && n.loaded === true); }
 
     // What lies behind a coin whose funding transaction is loaded: look back through loaded transactions for a coin of the reference, and count what nobody has looked at.
-    var levels = [];                                                       // levels[k]: Map txid -> sats of coins (k = 0: the inputs of this transaction)
-    function open(level, t, sats) { while (levels.length <= level) levels.push(new Map()); levels[level].set(t, (levels[level].get(t) || 0) + sats); }
+    var openCoins = new Map();                                             // coin -> { txid (the transaction that made it), sats, level (steps back from this transaction: 0 = one of its own inputs) }, each coin once, at its nearest
+    function open(level, e) {
+      var k = keyOf(e.prev), was = openCoins.get(k);
+      if (!was) openCoins.set(k, { txid: e.prev.txid, sats: e.amount, level: level });
+      else if (level < was.level) was.level = level;
+    }
     function behind(start) {
       var seen = new Set([start]), queue = [{ t: start, level: 1 }], reached = false, openBelow = 0, k;
       for (k = 0; k < queue.length; k++) {
         var cur = queue[k];
-        if (visited++ >= maxTx) { cut = true; break; }
+        if (over()) break;
         inputsOf(ID.tx(cur.t)).forEach(function (e) {
           var sh = share(e.prev.txid, e.prev.vout);
           if (sh && sh.hi > 0) { reached = true; return; }
-          if (!loaded(e.prev.txid)) { openBelow++; open(cur.level, e.prev.txid, e.amount); return; }
+          if (!loaded(e.prev.txid)) { openBelow++; open(cur.level, e); return; }
           if (cur.level >= depth) return;                                  // the search goes no further back than `depth` steps
           if (!seen.has(e.prev.txid)) { seen.add(e.prev.txid); queue.push({ t: e.prev.txid, level: cur.level + 1 }); }
         });
@@ -66,27 +74,47 @@
       return { reached: reached, openBelow: openBelow };
     }
 
+    // A loaded transaction made only of the reference's money: it holds every input it has (their amounts add up to what it took in) and each is a coin the ledger followed, or was made by such a transaction.
+    var pureMemo = new Map();
+    function pure(t, level) {
+      if (pureMemo.has(t)) return pureMemo.get(t);
+      var n = graph.nodes.get(ID.tx(t)), ins = inputsOf(ID.tx(t)), sum = 0, ok = !!n && n.loaded === true && ins.length > 0 && ins.length === n.nIn;                  // a coinbase has no inputs that name a coin
+      ins.forEach(function (e) {
+        if (!ok) return;
+        sum += e.amount;
+        var sh = share(e.prev.txid, e.prev.vout);
+        if (sh && sh.exact) return;
+        if (sh || level >= depth || over() || !pure(e.prev.txid, level + 1)) ok = false;                  // a range is not all of the coin; a transaction that is not loaded is not pure
+      });
+      if (ok && typeof n.valueIn === 'number' && n.valueIn !== sum) ok = false;
+      pureMemo.set(t, ok);
+      return ok;
+    }
+
     var rows = [], sum = 0;
     inputsOf(tx.id).forEach(function (e) {
-      var a = graph.nodes.get(e.source), r = { vin: e.vin, id: e.source, address: a && a.address ? a.address : null, amount: e.amount, label: name(e.source) || '', status: 'open', lo: 0, hi: 0, prev: { txid: e.prev.txid, vout: e.prev.vout }, openBelow: 0, reached: false };
+      var a = graph.nodes.get(e.source), r = { vin: e.vin, id: e.source, address: a && a.address ? a.address : null, amount: e.amount, label: name(e.source) || '', status: 'open', lo: 0, hi: 0, prev: { txid: e.prev.txid, vout: e.prev.vout }, openBelow: 0, reached: false, via: false };
       var sh = share(e.prev.txid, e.prev.vout);
       if (sh && sh.exact) { r.status = 'trail'; r.lo = r.hi = e.amount; }
       else if (sh && sh.hi > 0) { r.status = 'mixed'; r.lo = Math.min(sh.lo, e.amount); r.hi = Math.min(sh.hi, e.amount); }
       else if (loaded(e.prev.txid)) {
-        var b = behind(e.prev.txid);
-        if (b.reached) { r.status = 'mixed'; r.lo = 0; r.hi = e.amount; r.reached = true; }
-        else { r.status = 'looked'; r.openBelow = b.openBelow; }
-      } else open(0, e.prev.txid, e.amount);
+        if (pure(e.prev.txid, 1)) { r.status = 'trail'; r.lo = r.hi = e.amount; r.via = true; }
+        else {
+          var b = behind(e.prev.txid);
+          if (b.reached) { r.status = 'mixed'; r.lo = 0; r.hi = e.amount; r.reached = true; }
+          else { r.status = 'looked'; r.openBelow = b.openBelow; }
+        }
+      } else open(0, e);
       sum += e.amount; rows.push(r);
     });
     rows.sort(function (a, c) { return c.amount - a.amount || a.vin - c.vin; });
 
     var out = { txid: txid, time: tx.time == null ? null : tx.time, total: typeof tx.valueIn === 'number' ? tx.valueIn : sum, nIn: typeof tx.nIn === 'number' ? tx.nIn : rows.length, shown: rows.length,
                 missing: { count: 0, sats: 0 }, trail: group(), mixed: group(), looked: group(), open: group(), inputs: rows, names: [], frontier: null, further: 0, closes: false, cut: cut, depth: depth };
-    function group() { return { count: 0, sats: 0, lo: 0, hi: 0, rows: [] }; }
+    function group() { return { count: 0, sats: 0, lo: 0, hi: 0, via: 0, rows: [] }; }
     var named = new Map();
     rows.forEach(function (r) {
-      var g = out[r.status]; g.count++; g.sats += r.amount; g.lo += r.lo; g.hi += r.hi;
+      var g = out[r.status]; g.count++; g.sats += r.amount; g.lo += r.lo; g.hi += r.hi; if (r.via) g.via++;
       if (g.rows.length < KEEP_ROWS) g.rows.push(r);
       if (r.label) { var w = named.get(r.label); if (!w) named.set(r.label, w = { label: r.label, count: 0, sats: 0 }); w.count++; w.sats += r.amount; }
     });
@@ -94,16 +122,19 @@
     out.missing.count = Math.max(0, out.nIn - rows.length); out.missing.sats = Math.max(0, out.total - sum);
     out.closes = out.trail.sats + out.mixed.sats + out.looked.sats + out.open.sats + out.missing.sats === out.total;
 
-    var first = null, farther = 0;
-    levels.forEach(function (m, k) {
-      if (!m.size) return;
-      if (first === null) {
-        first = k;
-        var list = Array.from(m.entries()).sort(function (a, c) { return c[1] - a[1] || (a[0] < c[0] ? -1 : 1); });
-        out.frontier = { level: k, txids: list.map(function (x) { return x[0]; }), coins: list.length, sats: list.reduce(function (t, x) { return t + x[1]; }, 0) };
-      } else farther += m.size;
+    // what looking further would load: the transactions that made the coins nearest to this one that nobody has looked at (the biggest coins first); the others are only counted
+    var near = null, byTx = new Map(), farther = new Set();
+    openCoins.forEach(function (c) { if (near === null || c.level < near) near = c.level; });
+    openCoins.forEach(function (c) {
+      if (c.level !== near) { farther.add(c.txid); return; }
+      var w = byTx.get(c.txid); if (!w) byTx.set(c.txid, w = { txid: c.txid, sats: 0, coins: 0 }); w.sats += c.sats; w.coins++;
     });
-    out.further = farther;
+    if (near !== null) {
+      var list = Array.from(byTx.values()).sort(function (a, c) { return c.sats - a.sats || (a.txid < c.txid ? -1 : a.txid > c.txid ? 1 : 0); });
+      out.frontier = { level: near, txids: list.map(function (x) { return x.txid; }), coins: list.reduce(function (t, x) { return t + x.coins; }, 0), sats: list.reduce(function (t, x) { return t + x.sats; }, 0) };
+    }
+    byTx.forEach(function (w, t) { farther.delete(t); });                                           // a transaction that is in the frontier is not one "further back" as well
+    out.further = farther.size;
     return out;
   }
 
@@ -116,7 +147,7 @@
   /** One line per group, in words: what is known and what is not. */
   function lines(res) {
     var out = [];
-    if (res.trail.count) out.push('From the starting point: ' + plural(res.trail.count, 'input') + ', ' + btc(res.trail.sats) + ' BTC (all of each coin).');
+    if (res.trail.count) out.push('From the starting point: ' + plural(res.trail.count, 'input') + ', ' + btc(res.trail.sats) + ' BTC (all of each coin)' + (res.trail.via ? '; ' + res.trail.via + ' of them made only of its coins by transactions the ledger did not follow (past a wallet with a name)' : '') + '.');
     if (res.mixed.count) out.push('May include money from the starting point: ' + plural(res.mixed.count, 'input') + ', ' + btc(res.mixed.sats) + ' BTC in all, of which ' + range(res.mixed.lo, res.mixed.hi) + ' BTC can be the starting point\'s.');
     if (res.looked.count) out.push('Looked at, no coin of the starting point found within ' + plural(res.depth, 'step') + ' back: ' + plural(res.looked.count, 'input') + ', ' + btc(res.looked.sats) + ' BTC.');
     if (res.open.count) out.push('Not looked at yet: ' + plural(res.open.count, 'input') + ', ' + btc(res.open.sats) + ' BTC. Nothing is known about where these came from; that is not the same as "not from the case".');
@@ -142,8 +173,8 @@
   }
   /** One row per input, for a spreadsheet. Amounts in satoshis. */
   function csv(res) {
-    var head = ['transaction', 'input', 'status', 'amount_sat', 'least_from_start_sat', 'most_from_start_sat', 'wallet', 'name', 'funding_txid', 'funding_vout', 'coins_behind_not_looked_at'];
-    var rows = res.inputs.map(function (r) { return [res.txid, r.vin, r.status, r.amount, r.lo, r.hi, r.address || '', r.label, r.prev.txid, r.prev.vout, r.openBelow].map(cell).join(','); });
+    var head = ['transaction', 'input', 'status', 'amount_sat', 'least_from_start_sat', 'most_from_start_sat', 'wallet', 'name', 'funding_txid', 'funding_vout', 'coins_behind_not_looked_at', 'made_only_of_start_coins'];
+    var rows = res.inputs.map(function (r) { return [res.txid, r.vin, r.status, r.amount, r.lo, r.hi, r.address || '', r.label, r.prev.txid, r.prev.vout, r.openBelow, r.via ? 1 : 0].map(cell).join(','); });
     return [head.join(',')].concat(rows).join('\r\n') + '\r\n';
   }
 

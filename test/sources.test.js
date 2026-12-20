@@ -43,7 +43,8 @@ test('where: shareOf says which coins are all of the reference money, and is not
 test('sources: each input is the reference\'s, looked at, or not looked at, and the groups add up to what went in', () => {
   const g = build([t1, t2, sweep, t82], spends), r = sourcesOf(g, 5);
   assert.deepEqual([r.nIn, r.shown, r.total, r.closes], [3, 3, 120000, true]);
-  assert.deepEqual([r.trail.count, r.trail.sats], [1, 30000]);
+  assert.deepEqual([r.trail.count, r.trail.sats, r.trail.lo, r.trail.hi, r.open.lo, r.open.hi], [1, 30000, 30000, 30000, 0, 0], 'all of the coin is the reference\'s; nothing is said of the others');
+  assert.deepEqual(r.inputs.map((x) => [x.lo, x.hi]), [[0, 0], [0, 0], [30000, 30000]]);
   assert.deepEqual([r.looked.count, r.looked.sats], [1, 40000], 'funded by a loaded transaction, and no coin of the reference was found behind it');
   assert.deepEqual([r.open.count, r.open.sats], [1, 50000], 'its funding transaction is not loaded: nothing is known');
   assert.deepEqual([r.mixed.count, r.missing.count, r.missing.sats], [0, 0, 0]);
@@ -83,6 +84,93 @@ test('sources: a coin made by a spend that mixed the reference\'s money with oth
   const w = ledger(g, { mix: (t) => t === tid(3) });                                                            // transaction 3 looks like a CoinJoin: no range is carried through it
   const cj = SR.of(g, tid(4), { share: w.shareOf }).inputs.find((x) => x.address === adr('c'));
   assert.deepEqual([cj.status, cj.lo, cj.hi, cj.reached], ['mixed', 0, 48500, true], 'a coin of the reference lies behind it: it can hold it, and nothing more is known');
+});
+
+test('sources: a coin made only of the reference\'s coins is the reference\'s past a wallet the ledger does not follow (a name), and one made with others\' money is not', () => {
+  // a has a name, so the ledger stops there; transaction 3 spends a alone into c, transaction 4 spends c alone into d; the sweep (6) spends d and, apart, e from transaction 7 (spent a and z)
+  const named = (id) => (id === ID.addr(adr('a')) ? 'Customer' : null);
+  const t3 = tx(3, [[2, 0, 'a', 30000]], [['c', 29000]]), t4 = tx(4, [[3, 0, 'c', 29000]], [['d', 28000]]), t7 = tx(7, [[2, 0, 'a', 30000], [91, 0, 'z', 20000]], [['e', 49000]]);
+  const sweep6 = tx(6, [[4, 0, 'd', 28000], [7, 0, 'e', 49000]], [['exch', 76000]]);
+  const g = build([t1, t2, t3, t4, sweep6, t7], { 1: [sp(2), open], 2: [sp(3, 0), open] });
+  const w = ledger(g, { stop: named });
+  assert.equal(w.shareOf(tid(4), 0), null, 'the ledger did not follow what the named wallet spent');
+  const r = SR.of(g, tid(6), { share: w.shareOf });
+  const d = r.inputs.find((x) => x.address === adr('d')), e = r.inputs.find((x) => x.address === adr('e'));
+  assert.deepEqual([d.status, d.lo, d.hi, d.via], ['trail', 28000, 28000, true], 'two transactions back there is nothing but the reference\'s coin');
+  assert.deepEqual([e.status, e.lo, e.hi, e.via, e.reached], ['mixed', 0, 49000, false, true], 'transaction 7 also took in 20,000 from elsewhere');
+  assert.deepEqual([r.trail.count, r.trail.via, r.closes], [1, 1, true]);
+  assert.match(SR.lines(r)[0], /From the starting point: 1 input, 0\.00028 BTC \(all of each coin\); 1 of them made only of its coins by transactions the ledger did not follow \(past a wallet with a name\)\./);
+  assert.equal(SR.of(g, tid(6), { share: w.shareOf, depth: 1 }).inputs.find((x) => x.address === adr('d')).status, 'looked', 'one step back is not far enough to see it');
+  g.removeEdge(ID.edgeIn(tid(4), 0));                                                                          // transaction 4 is only partly loaded: it may have taken in more
+  assert.equal(SR.of(g, tid(6), { share: w.shareOf }).inputs.find((x) => x.address === adr('d')).status, 'looked');
+  const csv = SR.csv(r).split('\r\n');
+  assert.equal(csv[0].split(',').pop(), 'made_only_of_start_coins');
+  assert.deepEqual(csv.slice(1, 3).map((l) => l.split(',')[2] + ':' + l.split(',').pop()), ['mixed:0', 'trail:1'], 'which inputs were made only of the reference\'s coins is in the file');
+});
+
+test('sources: a coin made by a spend the ledger gave no range for is not the reference\'s even if its one input has a range', () => {
+  // transaction 3 mixes a with z (range for c); 4 spends c alone but looks like a CoinJoin to the ledger, so d has no range; the sweep spends d
+  const t3 = tx(3, [[2, 0, 'a', 30000], [91, 0, 'z', 20000]], [['c', 48500]]), t4 = tx(4, [[3, 0, 'c', 48500]], [['d', 48000]]), top = tx(6, [[4, 0, 'd', 48000], [81, 0, 'x', 1000]], [['exch', 48500]]);
+  const g = build([t1, t2, t3, t4, top], { 1: [sp(2), open], 2: [sp(3, 0), open], 3: [sp(4, 0)] });
+  const w = ledger(g, { mix: (t) => t === tid(4) });
+  assert.equal(w.shareOf(tid(4), 0), null);
+  assert.ok(w.shareOf(tid(3), 0) && !w.shareOf(tid(3), 0).exact, 'c has a range');
+  const d = SR.of(g, tid(6), { share: w.shareOf }).inputs.find((x) => x.address === adr('d'));
+  assert.deepEqual([d.status, d.lo, d.hi, d.via, d.reached], ['mixed', 0, 48000, false, true]);
+});
+
+test('sources: a transaction that disagrees with itself, a partial one with no total, and a search that hits its bound', () => {
+  const base = () => build([t1, t2, sweep, t82], spends);
+  const g = base(); g.nodes.get(ID.tx(tid(5))).valueIn = 100000;                                                // says less went in than its inputs add up to
+  assert.equal(sourcesOf(g, 5).closes, false);
+  // a transaction that took in only the reference's coin, but has an input the graph does not hold and says nothing of its total, is not made only of the reference's money
+  const t3 = tx(3, [[2, 0, 'a', 30000], [91, 0, 'z', 20000]], [['c', 49000]]), top = tx(6, [[3, 0, 'c', 49000]], [['exch', 48000]]);
+  const h = build([t1, t2, t3, top], { 1: [sp(2), open], 2: [sp(3, 0), open] });
+  const named = ledger(h, { stop: (id) => (id === ID.addr(adr('a')) ? 'Customer' : null) });
+  h.removeEdge(ID.edgeIn(tid(3), 1));
+  assert.equal(SR.of(h, tid(6), { share: named.shareOf }).inputs[0].status, 'mixed', 'with its second input gone it looks like a spend of a alone, and the count says it is not');
+  h.nodes.get(ID.tx(tid(3))).valueIn = null;
+  assert.equal(SR.of(h, tid(6), { share: named.shareOf }).inputs[0].via, false, 'the count of inputs alone is enough');
+  const k = build([t1, t2, tx(3, [[2, 0, 'a', 30000]], [['c', 29000]]), tx(6, [[3, 0, 'c', 29000]], [['exch', 28000]])], { 1: [sp(2), open], 2: [sp(3, 0), open] });
+  const kn = ledger(k, { stop: (id) => (id === ID.addr(adr('a')) ? 'Customer' : null) });
+  assert.equal(SR.of(k, tid(6), { share: kn.shareOf }).inputs[0].via, true);
+  k.nodes.get(ID.tx(tid(3))).valueIn = 31000;                                                                   // its inputs add up to 30,000: the numbers disagree
+  assert.equal(SR.of(k, tid(6), { share: kn.shareOf }).inputs[0].via, false, 'the amounts have to add up as well');
+  const cut = SR.of(base(), tid(5), { share: ledger(base()).shareOf, maxTx: 1 });
+  assert.equal(cut.cut, true, 'the bound on what is searched is said when it was reached');
+  assert.equal(sourcesOf(base(), 5).cut, false);
+});
+
+test('sources: a transaction reached by two ways back is counted once, and the frontier lists the biggest coins first', () => {
+  // the sweep spends two coins of one loaded transaction Q (two outputs), and Q has one input from an unloaded transaction; and a bigger and a smaller unloaded coin of its own
+  const q = tx(60, [[61, 0, 'u', 90000]], [['p', 40000], ['r', 40000]]);
+  const top = tx(9, [[60, 0, 'p', 40000], [60, 1, 'r', 40000], [71, 0, 'k1', 5000], [72, 0, 'k2', 9000], [73, 0, 'k3', 9000]], [['exch', 100000]]);
+  const g = build([t1, t2, q, top], spends), r = SR.of(g, tid(9), {});
+  assert.deepEqual([r.looked.count, r.open.count], [2, 3]);
+  assert.deepEqual(r.frontier.txids, [tid(72), tid(73), tid(71)], 'the biggest coin first, equal ones by id, the smallest last');
+  const behind = SR.of(g, tid(9), {}).inputs.filter((x) => x.status === 'looked');
+  assert.deepEqual(behind.map((x) => x.openBelow), [1, 1]);
+  const g2 = build([t1, t2, q, tx(9, [[60, 0, 'p', 40000], [60, 1, 'r', 40000]], [['exch', 79000]])], spends);
+  const r2 = SR.of(g2, tid(9), {});
+  assert.deepEqual([r2.frontier.level, r2.frontier.coins, r2.frontier.sats, r2.further], [1, 1, 90000, 0], 'Q\'s one open coin is counted once however many of its coins the sweep spends');
+});
+
+test('sources: coins reached twice behind one input are counted once, and a transaction in the frontier is not also one further back', () => {
+  // P spends two coins of Q, and Q spends a coin of U (not loaded); the sweep also spends another coin of U directly, and P's output
+  const q = tx(60, [[61, 0, 'u', 90000]], [['p', 40000], ['r', 40000]]), p = tx(62, [[60, 0, 'p', 40000], [60, 1, 'r', 40000]], [['s', 79000]]);
+  const top = tx(9, [[62, 0, 's', 79000], [61, 1, 'u2', 5000]], [['exch', 83000]]);
+  const g = build([t1, t2, q, p, top], spends), r = SR.of(g, tid(9), {});
+  const looked = r.inputs.find((x) => x.status === 'looked');
+  assert.equal(looked.openBelow, 1, 'Q was reached by two of P\'s inputs and has one open coin');
+  assert.deepEqual([r.frontier.level, r.frontier.txids, r.frontier.coins, r.frontier.sats, r.further], [0, [tid(61)], 1, 5000, 0],
+    'transaction 61 is asked for once, and it is not "further back" as well though a coin behind the looked-at input is also its');
+});
+
+test('sources: every input is kept, and only the biggest few of a group are shown', () => {
+  const ins = Array.from({ length: 15 }, (_, i) => [100 + i, 0, 'k' + i, 1000 + i]);
+  const g = build([t1, t2, tx(9, ins, [['exch', 15000]])], spends), r = SR.of(g, tid(9), {});
+  assert.deepEqual([r.open.count, r.open.rows.length, r.inputs.length, r.shown], [15, 12, 15, 15]);
+  assert.equal(r.open.rows[0].amount, 1014);
 });
 
 test('sources: a transaction that is only partly loaded says how much it does not show', () => {

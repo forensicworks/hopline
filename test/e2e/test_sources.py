@@ -118,6 +118,28 @@ def test_a_transaction_that_is_not_loaded_has_no_section(tpage, mock):
     assert not loaded(tpage, 81) and section(tpage).count() == 0, "a transaction nobody loaded has no inputs to sort"
 
 
+def test_the_start_of_the_trace_is_the_reference_when_none_was_chosen_and_a_transaction_is_not_measured_from_itself(tpage, mock):
+    scene(tpage, mock, reference=False)
+    assert "measured from" in text(tpage) and "From the starting point · 1 input · 0.00030000 BTC" in text(tpage), "the trace started at transaction 1: a's coin came from its output"
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["tx:" + tid(1)]); settle(tpage)
+    assert section(tpage).count() == 0, "transaction 1 is the only starting point: its own inputs are not measured from it"
+
+
+def test_wallets_with_a_name_are_counted_and_an_input_the_graph_does_not_hold_is_said(tpage, mock):
+    scene(tpage, mock)
+    assert "Wallets with a name" not in text(tpage) and "not in the graph" not in text(tpage)
+    tpage.evaluate("(id) => { window.__hopline.state.graph.nodes.get(id).label = 'Customer'; }", "addr:" + addr("x1"))
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["addr:" + addr("a")]); settle(tpage)
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["tx:" + tid(5)]); settle(tpage)
+    assert "Wallets with a name: Customer × 1 (0.00028500 BTC)." in text(tpage), text(tpage)
+    tpage.evaluate("(id) => { const g = window.__hopline.state.graph; g.removeEdge(id); g.refreshDerived(); }", "in:" + tid(5) + ":2")      # the input from 82 is not in this graph
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["addr:" + addr("a")]); settle(tpage)
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["tx:" + tid(5)]); settle(tpage)
+    t = text(tpage)
+    assert "1 input (0.00040000 BTC) of this transaction are not in the graph: it is only partly loaded." in t, t
+    assert "Not looked at yet · 1 input · 0.00028500 BTC" in t and tpage.locator("#inspBody [data-sources-lookup]").inner_text() == "Look up 1 transaction"
+
+
 def test_the_table_is_copied_and_the_csv_is_downloaded_with_a_row_per_input(tpage, mock, tmp_path):
     scene(tpage, mock)
     tpage.evaluate("() => { window.__copied = null; navigator.clipboard.writeText = (t) => { window.__copied = t; return Promise.resolve(); }; }")

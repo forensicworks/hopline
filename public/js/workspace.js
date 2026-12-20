@@ -6201,15 +6201,15 @@
     var cap = Math.min(fr.txids.length, state.auto.maxReq), ids = fr.txids.slice(0, cap), before = sourcesOf(txid), said = '';
     return run('Look up what funded ' + S.shortId(txid, 6), function () {
       return state.explorer.loadMany(ids, cap, false).then(function (r) {
-        state.graph.refreshDerived(); state.moneyRev = (state.moneyRev || 0) + 1; said = sourcesChange(before, sourcesOf(txid));
+        state.moneyRev = (state.moneyRev || 0) + 1; said = sourcesChange(before, sourcesOf(txid));
         return r;
       });
     }, { maxRequests: state.auto.maxReq, note: function () { return said; } }).then(function (r) { updateFindings(); showInspector(); return r; });
   }
   function sourcesSection(n) {
-    var r = n.loaded && !n.coinbase ? sourcesOf(n.txid) : null;
+    var starts = routeStarts(), r = starts.length === 1 && starts[0] === n.id ? null : sourcesOf(n.txid);       // measured from the transaction itself it would say nothing; null too for one that is not loaded or is a coinbase
     if (!r || !r.shown) return null;
-    var names = routeStarts().map(routeName).join(', '), box = el('div', { 'class': 'insp-section', 'data-sources': '1' }, [el('span', { 'class': 'lbl', text: 'Where its money came from' })]);
+    var names = starts.map(routeName).join(', '), box = el('div', { 'class': 'insp-section', 'data-sources': '1' }, [el('span', { 'class': 'lbl', text: 'Where its money came from' })]);
     function btc(sats) { return S.fmtBtc(sats) + ' BTC'; }
     box.appendChild(el('p', { 'class': 'hint', text: plural(r.nIn, 'input') + ' put ' + btc(r.total) + ' into this transaction. Each input is sorted by what the loaded transactions say about the coin it spends, measured from ' + names + '. Not a finding: it is what is loaded, and "not looked at" is not "not from there".' }));
     var list = el('div', { 'class': 'linkrows' });

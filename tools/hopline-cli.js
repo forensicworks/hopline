@@ -124,7 +124,7 @@ function load(args) {
 }
 
 /** One group of the sources result without its rows (they are listed once, with their status). */
-function groupOut(g) { return { count: g.count, sats: g.sats, least: g.lo, most: g.hi }; }
+function groupOut(g) { return { count: g.count, sats: g.sats, least: g.lo, most: g.hi, madeOnlyOfStartCoins: g.via }; }
 
 /** A wallet or a transaction named on the command line: an address, a 64-character id, or a vertex id (addr:... / tx:...). null when it is not in the workspace. */
 function vertexOf(graph, ref) {
@@ -302,7 +302,7 @@ function main(argv) {
     print(args, { transaction: res.txid, time: res.time, total: res.total, inputs: res.nIn, shown: res.shown, missing: res.missing, depth: res.depth, closes: res.closes,
                   groups: { trail: groupOut(res.trail), mixed: groupOut(res.mixed), looked: groupOut(res.looked), open: groupOut(res.open) }, names: res.names,
                   frontier: res.frontier, further: res.further, rows: res.inputs,
-                  note: 'Not looked at yet says nothing about where those coins came from. "trail" is money the ledger followed from the starting point; "mixed" may hold some of it (least to most); "looked" means the funding transaction is loaded and no coin of the starting point was found within the stated steps back.' });
+                  note: 'Not looked at yet says nothing about where those coins came from. "trail" is money the ledger followed from the starting point (or a coin made only of such coins past a wallet with a name: madeOnlyOfStartCoins); "mixed" may hold some of it (least to most); "looked" means the funding transaction is loaded and no coin of the starting point was found within the stated steps back.' });
     return 0;
   }
   fail('Unknown command "' + cmd + '". Try: node tools/hopline-cli.js help');
