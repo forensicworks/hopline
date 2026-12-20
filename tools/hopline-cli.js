@@ -9,6 +9,7 @@
  *   node tools/hopline-cli.js trace      workspace.json [--ref R]          how far the trail from the reference got: hand-offs and open ends
  *   node tools/hopline-cli.js handoffs   workspace.json [--ref R] [--csv]  where the trails meet a service wallet, as JSON or CSV (from every starting point, or from R)
  *   node tools/hopline-cli.js route      workspace.json --from A --to B    the route the money took from one wallet or transaction to another (exit code 1 if none)
+ *   node tools/hopline-cli.js whatsnew   earlier.json later.json [--text|--csv]  what the later workspace holds that the earlier one did not: money moved from wallets that were already there, coins now spent, new payments, new wallets that hold coins
  *   node tools/hopline-cli.js prompt     workspace.json --task triage|narrative|explain|challenge|ask|next [--focus <ref>] [--question "..."] [--max-rows 60] [--actions] [--json]
  *   node tools/hopline-cli.js check      workspace.json answer.txt         which ids an answer cites that are not in the evidence (exit code 1 if any)
  *   node tools/hopline-cli.js actions    workspace.json answer.txt         the actions in the answer's block, checked against the workspace and worded as the page words them (exit code 1 if there is no readable block)
@@ -25,7 +26,7 @@ var fs = require('fs'), path = require('path');
 var JS = path.join(__dirname, '..', 'public', 'js');
 var IO = require(path.join(JS, 'hopline-io.js')), AN = require(path.join(JS, 'hopline-analysis.js')), DT = require(path.join(JS, 'hopline-detections.js')), AS = require(path.join(JS, 'hopline-assist.js'));
 var LB = require(path.join(JS, 'hopline-labels.js')), PK = require(path.join(JS, 'hopline-packs.js')), RT = require(path.join(JS, 'hopline-route.js')), TM = require(path.join(JS, 'hopline-timing.js'));
-var MD = require(path.join(JS, 'hopline-model.js')), TG = require(path.join(JS, 'hopline-tags.js'));
+var MD = require(path.join(JS, 'hopline-model.js')), TG = require(path.join(JS, 'hopline-tags.js')), WN = require(path.join(JS, 'hopline-whatsnew.js')), XT = require(path.join(JS, 'hopline-external.js'));
 
 function fail(msg, code) { process.stderr.write('hopline: ' + msg + '\n'); process.exit(code || 2); }
 
@@ -44,6 +45,7 @@ function usage() {
     '  trace      <workspace.json> [--ref R]             how far the trail from the reference got: service hand-offs and where it is still open',
     '  handoffs   <workspace.json> [--ref R] [--csv]     where the trail meets a service wallet or a wallet a sanctions or ransomware list names, as JSON or CSV',
     '  route      <workspace.json> --from A --to B       the route the money took from one wallet or transaction to another (exit code 1 if there is none)',
+    '  whatsnew   <earlier.json> <later.json> [--text|--csv]  what the later workspace holds that the earlier one did not: money moved from wallets that were already there, coins now spent, new payments, new wallets that hold coins (JSON, readable text or CSV)',
     '',
     'A file name of - reads standard input. Options: --known <file>, --packs <folder>, --with <id,id>, --no-packs, --no-known, --generated <ISO time>, --compact, --with-peers (relay peers in the timing block).',
     'For trace, handoffs and route a wallet is an address and a transaction a 64-character id; --ref defaults to the first starting point saved in the file (the hand-offs of trace and handoffs run from every starting point saved in the file unless --ref names one, and each row says which one: from).',
@@ -57,7 +59,7 @@ function parseArgs(argv) {
     var a = argv[i];
     if (a === '-' || a.slice(0, 2) !== '--') { out._.push(a); continue; }
     if (valued[a]) { if (i + 1 >= argv.length) fail('Option ' + a + ' needs a value.'); out.flags[a.slice(2)] = argv[++i]; }
-    else if (a === '--no-known' || a === '--no-packs' || a === '--compact' || a === '--json' || a === '--help' || a === '--csv' || a === '--with-peers' || a === '--actions') out.flags[a.slice(2)] = true;
+    else if (a === '--no-known' || a === '--no-packs' || a === '--compact' || a === '--json' || a === '--help' || a === '--csv' || a === '--text' || a === '--with-peers' || a === '--actions') out.flags[a.slice(2)] = true;
     else fail('Unknown option ' + a + '. Try: node tools/hopline-cli.js help');
   }
   return out;
@@ -247,6 +249,23 @@ function main(argv) {
     ctx = load(args);
     var rows = traceOf(args, ctx, true).handoffs;
     if (args.flags.csv) process.stdout.write(IO.handoffsCsv(rows, { sources: ctx.sources, graph: ctx.graph })); else print(args, IO.annotateHandoffs(rows, ctx.sources, ctx.graph));
+    return 0;
+  }
+  if (cmd === 'whatsnew') {
+    if (!args._[2]) fail('Name the earlier file and then the later one: whatsnew EARLIER.json LATER.json.');
+    if (args._[1] === '-' && args._[2] === '-') fail('Only one of the two can be read from standard input.');
+    if (args.flags.text && args.flags.csv) fail('Choose --text or --csv, not both.');
+    var later = load({ _: [args._[0], args._[2]], flags: args.flags }), earlier;                  // the names, the service wallets and the starting points are those of the later file
+    try { earlier = IO.fromJson(readText(args._[1], 'earlier workspace file')); } catch (e) { fail(e.message); }
+    earlier.warnings.forEach(function (w) { process.stderr.write('hopline: warning: ' + w + '\n'); });
+    var label = earlier.exported != null ? 'the file made ' + new Date(earlier.exported).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'the earlier file';      // never its name: a file name may identify a client
+    var seen = function (n) { return XT.firstSeen(n.ext); };
+    var snap = WN.snapshot(earlier.graph, { label: label, at: earlier.exported, firstSeen: seen });
+    var diff = WN.compare(snap, later.graph, { name: function (id) { return RT.nameOf(later.graph, later.known, id) || ''; }, hub: function (id) { return RT.isHub(later.graph, later.known, id); }, firstSeen: seen,
+                                               starts: RT.startsOf(later.graph, later.view, []) });
+    if (args.flags.csv) process.stdout.write(WN.csv(diff));
+    else if (args.flags.text) process.stdout.write(WN.text(diff).join('\n') + '\n');
+    else print(args, Object.assign({}, diff, { lines: WN.text(diff) }));
     return 0;
   }
   if (cmd === 'route') {

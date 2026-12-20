@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, balanceOf = M.balanceOf;
+  var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, WN = HoplineWhatsNew, balanceOf = M.balanceOf;
   var ID = M.ID, SH = HoplineShare, MF = HoplineManifest, TXT = HoplineText;
   var HB = HoplineHabitBase;                                                                 // how common a habit is on the chain: a sample of public blocks
   var PD = HoplinePeriods;                                                                   // the periods the analyst marked on the time line
@@ -1824,6 +1824,7 @@
     var plan = state.explorer.refreshPlan({ ids: o.ids }), last = null;
     if (!plan.requests) { toast('Nothing to ask the server about: no wallet with its totals read, no unconfirmed transaction and no output recorded as unspent.'); return Promise.resolve(null); }
     hideStale();
+    var sinceSnap = sinceTake('the workspace before the update of ' + new Date().toISOString().slice(11, 16) + ' UTC');
     return run(o.title || 'Update from the chain', function () {
       return state.explorer.refresh({ ids: o.ids }).then(function (r) {
         state.moneyRev = (state.moneyRev || 0) + 1;                                              // what was spent or paid since changes where the money is
@@ -1842,10 +1843,107 @@
         if (mv.emptied.length) bits.push(mv.emptied.length + ' emptied');
         if (mv.funded.length) bits.push(mv.funded.length + ' funded');
         state.updated = bits.length ? { ids: ids, text: 'Updated ' + new Date().toISOString().slice(11, 16) + ' UTC: ' + bits.join(' · ') } : null;
-        syncUpdateChip();
+        syncUpdateChip(); sinceAfter(sinceSnap);
       }
       return r;
     });
+  }
+
+  // ---- what is new since an earlier state (hopline-whatsnew.js) ----------------------------------------
+  // The earlier state is a snapshot taken before an update from the chain or before a file was merged in, or the contents of an older workspace file that is only read and compared.
+  // It is kept in this page's memory only: it is not saved with the session and not in any file the page writes.
+  var sinceRevN = 0;
+  function sinceFirstSeen(n) { return XT.firstSeen(n.ext); }
+  /** A record of what is loaded now, to compare with later. */
+  function sinceTake(label, at) { return WN.snapshot(state.graph, { label: label, at: at == null ? Date.now() : at, firstSeen: sinceFirstSeen }); }
+  /** How the comparison names wallets, tells a service wallet and finds the wallets of the case (the tags THREAT, WATCH and VICTIM, and the starting points of the trace). */
+  function sinceOpts() {
+    return { name: function (id) { var n = state.graph.nodes.get(id); return n && n.type === 'addr' ? markOf(n.address) || '' : ''; }, hub: routeHub, firstSeen: sinceFirstSeen,
+             starts: RT.startsOf(state.graph, { routeRef: state.routeRef, trace: { seeds: state.trace.seeds } }, []) };
+  }
+  /** What is new in the loaded graph since the earlier state, or null when there is none. Worked out again only when what it rests on changed. */
+  function sinceResult() {
+    var s = state.since; if (!s) return null;
+    var an = analysis(), key = (state.moneyRev || 0) + '|' + state.trace.seeds.join(',') + '|' + state.knownVersion + '|' + (state.routeRef || '');
+    if (!s.res || s.an !== an || s.key !== key) { s.res = WN.compare(s.snap, state.graph, sinceOpts()); s.an = an; s.key = key; }                  // analysis() is a new object whenever the graph is another one or has changed
+    return s.res;
+  }
+  function sinceSig() {
+    var r = sinceResult(), c = r && r.counts;
+    return r ? state.since.rev + ':' + [c.tx, c.wallets, c.spentOut, c.holds, c.confirmed, c.times, c.named].join('/') : '';
+  }
+  function sinceSet(snap, kind) { state.since = { snap: snap, kind: kind, rev: ++sinceRevN }; findingsFor = null; updateFindings(); }
+  function sinceClear() { if (!state.since) return; state.since = null; findingsFor = null; updateFindings(); }
+  /** After an update or a merge: the state from before it becomes what "new" is measured from, unless the person compared with a file (that stays the measure) or nothing came of it. True when it was set. */
+  function sinceAfter(snap) {
+    if (!snap || (state.since && state.since.kind === 'file')) return false;
+    if (WN.compare(snap, state.graph, sinceOpts()).empty) return false;
+    sinceSet(snap, 'auto');
+    return true;
+  }
+  /** Compare the open workspace with an older workspace file: the file is read and left alone (nothing is imported). */
+  function sinceFromFile(text) {
+    var r;
+    try { r = IO.fromJson(text); } catch (e) { toast('That file could not be read: ' + e.message, true); return; }
+    if (!state.graph.nodes.size) { toast('Open the newer workspace first, then choose the earlier file to compare it with.', true); return; }
+    var label = r.exported != null ? 'the file made ' + S.fmtTime(r.exported / 1000) : 'the earlier file';           // never its name: a file name may identify a client, and the label goes into what is copied
+    var snap = WN.snapshot(r.graph, { label: label, at: r.exported, firstSeen: sinceFirstSeen });
+    sinceSet(snap, 'file');
+    var res = sinceResult();
+    toast(res.empty ? 'Nothing is new since ' + label + '.' : plural(res.counts.tx, 'transaction') + ' and ' + plural(res.counts.wallets, 'wallet') + ' are new since ' + label + (res.counts.spentOut ? ', and ' + plural(res.counts.spentOut, 'spend') + ' of coins that were not known to be spent' : '') + '.'
+                                  + (!res.common ? ' No vertex is in both: this is probably not the same case.' : ''), !res.common);
+    openFindings('since');
+  }
+  /** The What's new group of the Findings. */
+  function sinceBlock(box, u) {
+    var r = sinceResult(); if (!r) return;
+    var c = r.counts, COL = '#c792ea';
+    function btc(sats) { return S.fmtBtc(sats) + ' BTC'; }
+    box.appendChild(u.head('What\'s new', 'since'));
+    box.appendChild(el('p', { 'class': 'hint', text: 'Since ' + r.baseline.label + '. What changed in what is loaded, not a finding: a transaction that is new here may be old on the chain, and a coin that is not shown as spent may have been spent where nobody looked.' }));
+    if (!r.common && r.baseline.nodes) box.appendChild(el('p', { 'class': 'hint warn', text: 'No vertex of the earlier state is in this workspace: this is probably not the same case.' }));
+    var actions = el('div', { 'class': 'insp-actions' });
+    if (r.ids.length) actions.appendChild(el('button', { type: 'button', text: 'Select the ' + r.ids.length + ' new', title: 'Select every new transaction and wallet', onclick: function () { var now = sinceResult(); if (now) selectIds(now.ids, 'new vertices'); } }));
+    if (!r.empty) {
+      actions.appendChild(el('button', { type: 'button', text: 'Copy as text', title: 'Copy the whole list as text: nothing is left out', onclick: function () { var now = sinceResult(); if (now) copy(WN.text(now).join(NL), 'what is new'); } }));
+      actions.appendChild(el('button', { type: 'button', text: 'Download CSV', title: 'One row for each entry of the lists below, none left out', onclick: function () { var now = sinceResult(); if (now) download('hopline-whatsnew-' + stamp() + '.csv', WN.csv(now), 'text/csv;charset=utf-8'); } }));
+    }
+    actions.appendChild(el('button', { type: 'button', text: 'Dismiss', title: 'Forget the earlier state: nothing in the workspace changes', onclick: sinceClear }));
+    if (r.empty) { box.appendChild(el('p', { 'class': 'hint', text: 'Nothing is new since then.' })); box.appendChild(actions); return; }
+    var heads = [];
+    if (c.restingMoved) heads.push(c.restingMoved + (c.restingMoved === 1 ? ' spends' : ' spend') + ' coins that were unspent in the earlier state');
+    if (c.trackedMoved) heads.push(c.trackedMoved + (c.trackedMoved === 1 ? ' moves' : ' move') + ' money from a wallet of the case (tagged THREAT, WATCH or VICTIM, or a starting point)');
+    box.appendChild(el('p', { 'class': 'hint', text: plural(c.tx, 'new transaction') + ' and ' + plural(c.wallets, 'new wallet') + (heads.length ? ': ' + heads.join('; ') : '') + '.' }));
+    box.appendChild(actions);
+    function part(title, rows, make, cap) {
+      if (!rows.length) return;
+      box.appendChild(el('p', { 'class': 'hint' }, [el('b', { text: title + ' · ' + rows.length })]));
+      rows.slice(0, cap).forEach(function (x) { box.appendChild(make(x)); });
+      if (rows.length > cap) box.appendChild(el('div', { 'class': 'hint', text: '… and ' + (rows.length - cap) + ' more (Copy as text and Download CSV have them all)' }));
+    }
+    function txRow(x) {
+      var b = WN.brief(x), when = WN.utc(x.time).replace(' UTC', '');
+      return u.row(el('span', { 'class': 'rowtext' }, [b.text, el('small', { text: when })]), b.amount, WN.lineOf(x) + ' · select it and bring it into view', function () { findKeep(x.id); }, x.txid, 'transaction id', [x.id].concat(x.from.map(function (f) { return f.id; })), COL);
+    }
+    part('Money moved from wallets that were already here', r.moved, txRow, 12);
+    part('Coins now spent by a transaction that is not new here', r.spentOut, function (x) {
+      return u.row(el('span', { 'class': 'rowtext' }, [WN.spentLine(x).split(' · ').slice(1).join(' · ')]), btc(x.amount), WN.spentLine(x) + ' · select the wallets that held them', function () { selectIds(x.wallets, 'wallets whose coins were spent'); }, x.txid, 'transaction id', x.wallets, COL);
+    }, 8);
+    part('New payments to wallets that were already here', r.paid, txRow, 8);
+    part('New wallets that hold unspent coins', r.holds, function (x) {
+      var nm = x.name || x.tag, left = [nm || S.shortId(plainId(x.id), 8)];
+      if (nm) left.push(el('small', { 'class': 'mono', text: S.shortId(plainId(x.id), 6) }));
+      return u.row(el('span', { 'class': 'rowtext' }, left), btc(x.amount), WN.holdLine(x) + ' · what the graph knows to be unspent, not a balance read from the server', function () { findKeep(x.id); }, plainId(x.id), 'address', [x.id], COL);
+    }, 8);
+    part('Other new transactions', r.other, txRow, 6);
+    function summary(text, ids, what) {
+      if (!ids.length) return;
+      box.appendChild(u.row(el('span', { 'class': 'rowtext', text: text }), String(ids.length), 'Select these ' + ids.length, function () { selectIds(ids, what); }, undefined, undefined, ids, COL));
+    }
+    summary('Confirmed since', r.confirmed, 'transactions that confirmed');
+    summary('First-seen time added', r.times, 'transactions with a first-seen time');
+    summary('Names or tags new or changed', r.named.map(function (x) { return x.id; }), 'wallets whose name or tag changed');
+    if (r.gone) box.appendChild(el('p', { 'class': 'hint', text: plural(r.gone, 'vertex of the earlier state is', 'vertices of the earlier state are') + ' not in this workspace.' }));
   }
 
   // ---- hiding and selecting, in every layout -----------------------------------------------------
@@ -5913,6 +6011,9 @@
     if (hd.read) out.push({ key: 'holding', text: 'Holding funds', count: hd.holds.length, ids: hd.holds.map(function (n) { return n.id; }), color: S.BALANCE_COLORS.holds, bad: false, what: 'wallets holding funds', sig: hd.read + '/' + hd.unknown.length,
                             title: 'Holding funds: ' + hd.holds.length + ' of the ' + plural(hd.read, 'wallet') + ' whose balance was read' + (hd.min > 0 ? ' (' + S.fmtBtc(hd.min) + ' BTC or more)' : '') + (hd.unknown.length ? '; ' + hd.unknown.length + ' not read yet, which is not the same as empty' : '')
                                    + '. Not a finding: a balance is what the server said when it was read. Click to select them.' });
+    var sr = sinceResult();                                                                 // not a finding: what changed in what is loaded since an earlier state
+    if (sr && !sr.empty) out.push({ key: 'since', text: 'What\'s new', count: sr.ids.length || sr.counts.spentOut + sr.counts.confirmed + sr.counts.times + sr.counts.named, ids: sr.ids, color: '#c792ea', bad: false, what: 'new vertices', sig: state.since.rev + ':' + sinceSig(),
+                                   title: plural(sr.counts.tx, 'new transaction') + ' and ' + plural(sr.counts.wallets, 'new wallet') + ' since ' + sr.baseline.label + '. Not a finding: what changed in what is loaded. Click to select them.' });
     var ho = routeHandoffs();
     if (ho.length) out.push({ key: 'handoff', text: ho.some(handoffNamed) ? 'Hand-offs' : 'Service hand-offs', count: ho.length, ids: [], color: '#f2c94c', bad: false, what: 'hand-offs',
                               title: plural(ho.length, 'place') + ' where the trail from ' + startsText(routeData()) + ' meets ' + (ho.some(handoffNamed) ? 'a service wallet (an exchange, for example) or a wallet a sanctions or ransomware list names' : 'a service wallet (an exchange, for example)') + '. Click to list them.' });
@@ -5929,7 +6030,7 @@
     var box = $('findStrip'), chips = state.graph.nodes.size ? findingChips() : [];
     lastChips = chips;
     var sig = chips.map(function (c) { return c.key + ':' + c.count + (c.sig ? ':' + c.sig : ''); }).join('|') + '#' + routeData().key;                // a chip's title names the starting points: another start, the same count, is a new title
-    var total = 0; chips.forEach(function (c) { if (c.key !== 'known' && c.key !== 'open' && c.key !== 'handoff' && c.key !== 'offscreen' && c.key !== 'holding' && c.key !== 'omni') total += c.count; });
+    var total = 0; chips.forEach(function (c) { if (c.key !== 'known' && c.key !== 'open' && c.key !== 'handoff' && c.key !== 'offscreen' && c.key !== 'holding' && c.key !== 'omni' && c.key !== 'since') total += c.count; });
     $('anCount').textContent = total ? '(' + total + ')' : ''; $('findCount').textContent = total ? '(' + total + ')' : '';
     var was = state.findTotal, forced = state.findForce; state.findTotal = total; if (!chips.length) state.findForce = false;
     if (was !== total || forced !== state.findForce) showInspector(true);                // the panel appears when there is something to show in it, and goes when there is not
@@ -5989,7 +6090,7 @@
     updateFindStrip();
     var box = $('anFindings');
     if (!state.graph.nodes.size) { box.textContent = ''; findingsFor = null; detRefresh(); return; }
-    var an = analysis(), byKind = {}, kinds, loaded = 0, stamp = routeStamp() + '|' + holdings().sig + '|' + moneySig() + '|' + zoneSig() + '|' + patternsSig() + '|' + lossSig() + '|' + cmpSig();
+    var an = analysis(), byKind = {}, kinds, loaded = 0, stamp = routeStamp() + '|' + holdings().sig + '|' + moneySig() + '|' + zoneSig() + '|' + patternsSig() + '|' + lossSig() + '|' + cmpSig() + '|' + sinceSig();
     if (findingsFor === an && findingsStamp === stamp && box.firstChild) return;      // nothing it shows has changed: leave the buttons alone (a replay refreshes many times a second)
     findingsFor = an; findingsStamp = stamp; previewOff(); box.textContent = ''; detRefresh();
     state.graph.nodes.forEach(function (n) { if (n.type === 'tx' && n.loaded) loaded++; });
@@ -6016,6 +6117,7 @@
       var near = function (n) { var r = relMap.get(n.id) || {}, a = r.up ? r.up.hops : 1e9, b = r.down ? r.down.hops : 1e9; return Math.min(a, b); };
       known.sort(function (a, b) { return near(a) - near(b); }); sanc.sort(function (a, b) { return near(a) - near(b); });
     }
+    sinceBlock(box, { row: row, head: head });
     routeBlock(box, { row: row, head: head });
     offscreenBlock(box, { row: row, head: head });
     compareBlock(box, { row: row, head: head });
@@ -7132,7 +7234,8 @@
 
   function doExport(kind) {
     var g = state.graph;
-    if (kind === 'manifest') { $('fileManifest').value = ''; $('fileManifest').click(); return; }          // the files it lists are chosen, not the ones on screen: it needs no graph
+    if (kind === 'manifest') { $('fileManifest').value = ''; $('fileManifest').click(); return; }
+    if (kind === 'since') { if (!g.nodes.size) { toast('Open the newer workspace first, then choose the earlier file to compare it with.', true); return; } $('fileSince').value = ''; $('fileSince').click(); return; }          // the files it lists are chosen, not the ones on screen: it needs no graph
     if (!g.nodes.size) { toast('Nothing to export yet.', true); return; }
     if (kind === 'report') { $('exportMenu').open = false; doReport(); return; }
     if (kind === 'idlink') { doShareIds(); return; }
@@ -7320,7 +7423,7 @@
   function doImport(text, o) {
     var r, shared = o && o.share;
     try { r = IO.fromJson(text); } catch (e) { toast('Import failed: ' + e.message, true); return; }
-    var wasEmpty = state.graph.nodes.size === 0, g = state.graph, snap = snapshotGraph('Import'), n0 = g.nodes.size, fresh = [];
+    var wasEmpty = state.graph.nodes.size === 0, g = state.graph, snap = snapshotGraph('Import'), n0 = g.nodes.size, fresh = [], sinceSnap = wasEmpty ? null : sinceTake('the workspace before this import');
     r.graph.nodes.forEach(function (n) { if ((n.type === 'tx' || n.type === 'addr') && !g.nodes.has(n.id)) fresh.push(n.id); });
     r.graph.nodes.forEach(function (n) { g.upsertNode(n); state.tagSeen.add(n.id); });                 // what a file brings is taken as it is: its tags are the ones its author chose
     r.graph.edges.forEach(function (e) { g.upsertEdge(e); });
@@ -7334,6 +7437,7 @@
     state.layoutRes = null; state.graph.refreshDerived();
     afterGraphChange({ fit: true }); updateNavUi(); updateTraceUi(); scheduleSave();
     pushUndoLoad(snap, '+' + plural(g.nodes.size - n0, 'vertex', 'vertices'));
+    var sinceSaid = sinceAfter(sinceSnap) ? ' What\'s new (in the Findings) lists what it brought in.' : '';
     var where = '';
     if (onTrace) where = ' Its trace (' + plural(onTrace, 'vertex', 'vertices') + ') is shown below the current one.';
     else if (!wasEmpty && traceOn() && state.trace.seed) {
@@ -7346,7 +7450,7 @@
                                     + (markedTx ? '; ' + (markedTx === partialTx ? (partialTx === 1 ? 'it carries' : 'they carry') : markedTx + ' carry') + ' the patterns the sender saw, drawn dashed with (sender)' : '')
                                     + '. Select ' + (partialTx === 1 ? 'it' : 'one') + ' and use Show backward or Show forward to load the rest and check.' : '';
     var cut = shared && shared.of && shared.of > r.graph.nodes.size ? ' The sender cut it down to the ' + shared.kept + ' vertices nearest START (they had ' + shared.of + '), so this is not the whole picture.' : '';
-    toast((shared ? 'Opened a shared canvas: ' : 'Imported ') + r.graph.nodes.size + ' vertices and ' + r.graph.edges.size + ' edges' + (wasEmpty ? '' : ' (merged into the current workspace)') + '.' + cut + partialNote + where + (r.warnings.length ? ' ' + r.warnings.join('; ') + '.' : ''), !!r.warnings.length, snap && !snap.tooBig ? { text: 'Undo import', fn: undoLoad } : null, 8000);
+    toast((shared ? 'Opened a shared canvas: ' : 'Imported ') + r.graph.nodes.size + ' vertices and ' + r.graph.edges.size + ' edges' + (wasEmpty ? '' : ' (merged into the current workspace)') + '.' + cut + partialNote + where + (r.warnings.length ? ' ' + r.warnings.join('; ') + '.' : '') + sinceSaid, !!r.warnings.length, snap && !snap.tooBig ? { text: 'Undo import', fn: undoLoad } : null, 8000);
     if (o && o.file && r.exported != null && Date.now() - r.exported > STALE_MS) {                       // a file from a while ago: what it shows may have moved on
       var theirs = Array.from(r.graph.nodes.keys());
       if (state.autoUpdate) updateFromChain({ ids: theirs, title: 'Update from the chain (file from ' + S.fmtTime(r.exported / 1000, false) + ')' }); else offerUpdate(r.exported, theirs);
@@ -7365,7 +7469,7 @@
     state.trace = emptyTrace(); state.vgroups = new Map(); state.hidden = new Set(); state.hideUndo = []; state.hideRedo = []; state.arrange = DEFAULT_ARRANGE;
     try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* not allowed here: the old hash stays, harmless */ }
     renderer.cur = new Map(); renderer.target = new Map(); renderer.anim = null;
-    hideStale(); state.updated = null; syncUpdateChip(); cmps.length = 0;
+    hideStale(); state.updated = null; state.since = null; syncUpdateChip(); cmps.length = 0;
     afterGraphChange({ fit: true }); syncSelection(); updateNavUi(); updateTraceUi(); store.del(SAVE_KEY); log('Workspace cleared');
     if (had) toast('Cleared the workspace (' + plural(had, 'vertex', 'vertices') + ').' + (hadName ? ' Its name was cleared too.' : ''), false, snap && !snap.tooBig ? { text: 'Undo clear', fn: undoLoad } : null, 8000);
   }
@@ -7587,6 +7691,12 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-export]'), function (b) { b.addEventListener('click', function () { doExport(b.getAttribute('data-export')); }); });
     $('exportMenu').addEventListener('toggle', function () { if (this.open) refreshPeerHint(); });
     $('exportVisible').addEventListener('change', refreshPeerHint); $('exportNoPeers').addEventListener('change', refreshPeerHint);
+    $('fileSince').addEventListener('change', function () {
+      var f = this.files && this.files[0]; this.value = ''; $('exportMenu').open = false;
+      if (!f) return;
+      if (f.size > 60 * 1024 * 1024) { toast('That file is too large (limit 60 MB).', true); return; }
+      var rd = new FileReader(); rd.onload = function () { sinceFromFile(String(rd.result)); }; rd.onerror = function () { toast('Could not read the file.', true); }; rd.readAsText(f);
+    });
     $('fileManifest').addEventListener('change', function () { var f = Array.prototype.slice.call(this.files || []); this.value = ''; listFiles(f); $('exportMenu').open = false; });
     $('btnClear').addEventListener('click', function () {
       var b = $('btnClear');
