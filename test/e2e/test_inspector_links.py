@@ -207,7 +207,7 @@ def test_a_preview_whose_element_was_taken_out_of_the_page_is_taken_off_at_the_n
     opened(fpage, mock)
     fpage.hover("#inspBody .linkrow[title^='%s']" % SPENT[1])
     wait_preview(fpage)
-    assert fpage.evaluate("() => { const b = document.querySelector('#inspBody .linkrow:hover'); if (!b) return false; b.closest('.insp-section').remove(); return true; }"), "the row under the pointer"   # as a list drawn again does; nothing that rings is left under the pointer
+    assert fpage.evaluate("() => { const b = document.querySelector('#inspBody .linkrow:hover'); if (!b) return false; const s = b.closest('.insp-section'), g = document.createElement('div'); g.style.height = s.getBoundingClientRect().height + 'px'; s.replaceWith(g); return true; }"), "the row under the pointer"   # as a list drawn again does; nothing that rings is left under the pointer
     fpage.wait_for_timeout(300)
     assert preview(fpage) is not None, "its mouseleave never comes: the ring stays until something looks"
     fpage.keyboard.press("Shift")                                                        # a key is nothing else's business: only the guard takes the stale ring off

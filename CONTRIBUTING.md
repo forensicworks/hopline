@@ -26,9 +26,9 @@ You need Node 20 or newer and Python 3.8 or newer.
 - Run the pages locally: `python tools/serve.py`, then open <http://127.0.0.1:8000/index.html>. It is a small server that asks the browser to keep nothing, so you always see your latest code.
 - Unit tests: `node --test "test/*.test.js"`
 - Tool tests (report verifier, OFAC label pack, site build): `pip install pytest`, then `python -m pytest test/tools`
-- Browser tests: `pip install pytest playwright && playwright install firefox`, then `python -m pytest test/e2e`. The data source is mocked from the fixtures, so no network is needed. The whole suite takes about half an hour, so run the files for the area you changed.
+- Browser tests: `pip install pytest playwright && playwright install firefox`, then `python -m pytest test/e2e`. The data source is mocked from the fixtures, so no network is needed. The whole suite takes about half an hour on one machine, so run the files for the area you changed; to run a part of it, `python tools/e2e_shards.py 3 12` lists the files of the third of twelve equal parts.
 
-When you push to `master`, a workflow runs the unit and tool tests before anything is published. Pull requests from forks do not run it and never get any secrets.
+When you push to `master`, a workflow runs the unit and tool tests before anything is published. A second workflow, *Browser tests*, runs the whole browser suite on every pull request and on every push to `master`, as twelve parts on twelve machines (about ten minutes); the check named *Browser tests* is green when every part passed, and a failed test is tried once more, with the retry listed in the log under `RERUN`. Pull requests from forks do not get any secrets.
 
 ## Code
 

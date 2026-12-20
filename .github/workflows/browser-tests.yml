@@ -1,0 +1,85 @@
+# Runs the browser tests (test/e2e, headless Firefox through Playwright) on every pull request and on every push to master.
+#
+# The page is opened from a folder (file://) and the data source is answered from the fixtures in test/fixtures, so the tests need no network and
+# no secret. The whole suite takes about half an hour on one machine, so tools/e2e_shards.py splits the test files into SHARDS parts of about the
+# same size and each part runs on its own machine (about ten minutes each).
+#
+# The last job, "Browser tests", passes when every shard passed. It is the one check to make required in the branch rules (Settings > Rules)
+# once the suite has run cleanly for a while; until then the check is shown on a pull request but does not stop a merge. The deploy workflows
+# do not wait for this one: a change reaches the site by a pull request, and the check belongs there.
+#
+# One retry of a failed test is allowed (pytest-rerunfailures) because browser timing differs between machines; every retry is listed at the end
+# of the shard's log under "RERUN", so a test that needs one is seen and can be steadied. A test that fails twice fails the shard.
+name: Browser tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: browser-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SHARDS: 12
+
+jobs:
+  shard:
+    name: Shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]    # keep in step with SHARDS above
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # The pages ask for Calibri, which Ubuntu does not have, and the tests were written on a machine that does. Without it the fallback font is
+      # wider, the Trace bar does not fit on a row and moves its Arrange menu and more into the "..." menu (fitBar), and about sixty tests cannot
+      # find their controls. Carlito has the same letter widths as Calibri; fontconfig answers a request for Calibri with it.
+      - name: Install the font the pages are drawn with
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-crosextra-carlito
+          fc-match Calibri
+
+      - name: Install the test tools and Firefox
+        run: |
+          python -m pip install --quiet pytest pytest-rerunfailures playwright
+          python -m playwright install --with-deps firefox
+
+      - name: Run this shard
+        run: |
+          FILES="$(python tools/e2e_shards.py "${{ matrix.shard }}" "$SHARDS")"
+          echo "$FILES"
+          python -m pytest $FILES -q -rR --reruns 1 -p no:cacheprovider
+
+      - name: Keep the pictures of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: shots-shard-${{ matrix.shard }}
+          path: test/e2e/shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  all:
+    name: Browser tests
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        run: |
+          echo "shards: ${{ needs.shard.result }}"
+          test "${{ needs.shard.result }}" = "success"
