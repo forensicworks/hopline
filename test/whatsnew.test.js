@@ -169,6 +169,21 @@ test('what confirmed, what got a first-seen time and what was named since are co
   assert.equal(r.empty, false);
 });
 
+test('a transaction that was only a stub before is new when loaded, not "confirmed since"', () => {
+  const g = before(), snap = WN.snapshot(g);                                                                  // transaction 200 is in the graph as the stub that funded transaction 1
+  assert.equal(g.nodes.get(T(200)).loaded, false);
+  g.addTx(tx(200, [[201, 0, 'zz', 101000]], [['src', 100000]], -3600));
+  const r = WN.compare(snap, g, opts);
+  assert.deepEqual([r.confirmed, r.counts.confirmed, r.counts.tx], [[], 0, 1], 'it was not unconfirmed: nobody knew');
+});
+
+test('the vertices both states hold are counted: transactions and wallets', () => {
+  const g = before(), r = WN.compare(WN.snapshot(g), g, opts);
+  const txs = Array.from(g.nodes.values()).filter((n) => n.type === 'tx').length, wallets = Array.from(g.nodes.values()).filter((n) => n.type === 'addr').length;
+  assert.equal(r.common, txs + wallets);
+  assert.ok(txs >= 2 && wallets >= 3);
+});
+
 test('a tag that did not change is not news, and a removed tag is not listed', () => {
   const g = before();
   g.nodes.get(A('aa')).tag = 'THREAT'; g.nodes.get(A('bb')).label = 'old';

@@ -273,6 +273,23 @@ test('route: the coins from one wallet to another, with its steps; exit code 1 w
   r = run(['route', FILE, '--from', 'bc1qnobody', '--to', a('c3')]); assert.equal(r.code, 2); assert.match(r.err, /is not in the workspace/);
 });
 
+test('sources: the inputs of one transaction sorted into the starting point\'s, looked at and not looked at, as JSON, text and CSV', () => {
+  let r = run(['sources', FILE, tid(12), '--ref', a('c0'), '--compact']), j = r.json();
+  assert.equal(r.code, 0); assert.equal(j.transaction, tid(12)); assert.deepEqual([j.inputs, j.groups.trail.count, j.groups.trail.sats, j.closes], [1, 1, j.total, true], 'its one input is a coin the ledger followed from c0');
+  assert.equal(j.rows[0].status, 'trail'); assert.match(j.note, /Not looked at yet says nothing/);
+  r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--compact']); j = r.json();
+  assert.deepEqual([j.inputs, j.groups.open.count, j.groups.open.sats, j.groups.trail.count, j.frontier.level, j.frontier.txids.length], [6, 6, 60000, 0, 0, 6], 'six coins whose funding transactions are not loaded');
+  r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--text']);
+  assert.equal(r.code, 0); assert.match(r.out, /Not looked at yet: 6 inputs, 0\.0006 BTC\. Nothing is known about where these came from/); assert.match(r.out, /The groups add up to what went in\./);
+  r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--csv']);
+  assert.equal(r.code, 0); assert.equal(r.out.split('\r\n').length, 8, 'a header, six inputs and the end of the last line');
+  assert.match(r.out.split('\r\n')[0], /^transaction,input,status,amount_sat,/);
+  r = run(['sources', FILE]); assert.equal(r.code, 2); assert.match(r.err, /Name the transaction/);
+  r = run(['sources', FILE, a('c0'), '--ref', a('c0')]); assert.equal(r.code, 2); assert.match(r.err, /is not a transaction in the workspace/);
+  r = run(['sources', FILE, tid(40)]); assert.equal(r.code, 2); assert.match(r.err, /no starting point/);
+  r = run(['sources', FILE, tid(250), '--ref', a('c0')]); assert.equal(r.code, 2, 'a transaction that is only a stub has no inputs to sort');
+});
+
 test('summary and prompt carry the trail when there is a reference, and say nothing when there is none', () => {
   assert.equal(run(['summary', FILE, '--generated', 'x']).json().trace, null);
   const s = run(['summary', FILE, '--ref', a('origin'), '--generated', 'x']).json();
