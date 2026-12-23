@@ -301,7 +301,7 @@ def test_the_workflow_runs_daily_with_only_the_rights_it_needs_and_only_first_pa
     assert all(u.startswith("actions/") for u in re.findall(r"uses: (\S+)", WORKFLOW)), "no third-party action can run with write rights"
     assert "tools/build_packs.py --refresh --summary" in WORKFLOW and "automation/refresh-packs" in WORKFLOW
     assert re.findall(r"GITHUB_TOKEN: (.*?)\s{2,}#", WORKFLOW) == ["${{ github.token }}"], "the run's own token, handed to the download step only"
-    assert WORKFLOW.count("${{ github.token }}") == 4 and WORKFLOW.index("GITHUB_TOKEN:") < WORKFLOW.index("What changed"), "(the others are the pull request, merge and deploy steps)"
+    assert WORKFLOW.count("${{ github.token }}") == 5 and WORKFLOW.index("GITHUB_TOKEN:") < WORKFLOW.index("What changed"), "(the others are the pull request, browser tests, merge and deploy steps)"
 
 
 def test_the_workflow_pushes_only_its_own_branch_and_reaches_the_default_branch_only_by_merging_after_the_tests():
@@ -315,14 +315,28 @@ def test_the_workflow_pushes_only_its_own_branch_and_reaches_the_default_branch_
     assert "steps.build.outcome == 'failure'" in WORKFLOW, "a source that could not be refreshed fails the run, so GitHub tells you"
 
 
+def test_the_browser_tests_are_started_on_the_branch_and_waited_for_before_the_merge_because_a_token_made_pull_request_starts_none():
+    """Master requires the check "Browser tests"; a pull request opened with the run's own token never gets it by itself."""
+    tests = (ROOT / ".github" / "workflows" / "browser-tests.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in tests.split("jobs:")[0], "the tests accept a run by name"
+    assert re.findall(r"gh workflow run (\S+) --ref \"\$BRANCH\"", WORKFLOW) == ["browser-tests.yml"], "on the branch the pull request is made from"
+    assert re.search(r"- name: Start the browser tests on the branch\n        id: browser\n        if: steps\.diff\.outputs\.changed == 'true'\n", WORKFLOW), "whenever a pull request was made, held or not"
+    merge_step = WORKFLOW.index("Merge it, unless a person should read it first")
+    assert WORKFLOW.index("Open or update the pull request") < WORKFLOW.index("gh workflow run browser-tests.yml") < merge_step, "started for a held change too: a person merges it when they are green"
+    assert merge_step < WORKFLOW.index("[ -s pack-hold.md ]", merge_step) < WORKFLOW.index("gh run watch") < WORKFLOW.index("gh pr merge"), "waited for only when the workflow is going to merge, and before the merge"
+    assert re.findall(r"gh run watch[^\n]*", WORKFLOW) == ['gh run watch "$TESTS_RUN" --interval 30 --exit-status'], "a failed run stops the job before the merge (set -e)"
+    assert 'headSha == \\"$SHA\\"' in WORKFLOW, "the run found is the one for this commit, not an older one"
+    assert int(re.search(r"timeout-minutes: (\d+)", WORKFLOW).group(1)) >= 30, "the tests take about ten minutes; the job waits for them"
+
+
 def test_after_a_merge_the_two_deploy_workflows_are_started_by_name_and_both_accept_that():
     """A merge made with the run's own token does not start workflows that run on a push, so the packs would be merged and not published."""
-    started = re.findall(r"gh workflow run (\S+)", WORKFLOW)
+    started = [n for n in re.findall(r"gh workflow run (\S+)", WORKFLOW) if n != "browser-tests.yml"]      # (that one is started before the merge, for the check)
     assert started == ["deploy.yml", "pages.yml"]
     for name in started:
         text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert re.search(r"^on:\n(?:  .*\n)+", text, re.M) and "workflow_dispatch:" in text.split("jobs:")[0], name + " can be started by name"
         assert "branches: [master]" in text, name + " is what a merge by hand starts"
-    assert WORKFLOW.index("gh pr merge") < WORKFLOW.index("gh workflow run")
+    assert WORKFLOW.index("gh pr merge") < WORKFLOW.index("gh workflow run deploy.yml")
     assert "if: steps.merge.outputs.merged == 'true'" in WORKFLOW, "only when the pull request was merged"
     assert WORKFLOW.index("Publish (start the two deploy workflows)") < WORKFLOW.index("Fail if a source could not be refreshed")
