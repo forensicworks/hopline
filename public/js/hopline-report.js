@@ -291,6 +291,27 @@
     if (tr && tr.handoffs && tr.handoffs.length) out.worked.push({ what: plural(tr.handoffs.length, 'place') + ' where the trail meets a wallet that a list names as a service.', rests: 'The spends into and out of that wallet; that it is a service is a name, a claim listed under Said by someone.',
                                                                      weakens: ['A deposit address of a service is not the service\'s own wallet: what happened inside the service is not on the chain.'] });
 
+    var wn = model.whatsNew;
+    if (wn && wn.counts) {
+      var wsince = wn.label || 'the earlier state', wcn = wn.counts, wnWeak = ['A transaction that is new here may be old on the chain and only new to this canvas, and a coin that is not shown as spent may have been spent where nobody looked.',
+                                                                              'Only what is in this report was compared: a transaction that was hidden or not on screen is neither new nor old here.'];
+      if (!wn.common && wn.nodes) wnWeak.unshift('No vertex of the earlier state is in this report: it is probably not the same case.');
+      out.worked.push({ what: wn.empty ? 'Nothing is new since ' + wsince + '.' : plural(wcn.tx, 'transaction') + ' and ' + plural(wcn.wallets, 'wallet') + ' are new since ' + wsince + (wcn.spentOut ? ', and ' + plural(wcn.spentOut, 'spend') + ' of coins that were not known to be spent' : '') + '.',
+                        rests: 'A comparison of this report with an earlier state of the same workspace, named by its label. Nothing was asked of the chain for it.', weakens: wnWeak });
+    }
+    var sr = model.sources;
+    if (sr && sr.items && sr.items.length) {
+      var tot = { n: 0, trail: 0, mixed: 0, looked: 0, open: 0, cut: 0, off: 0 }, sw = [];
+      sr.items.forEach(function (x) { tot.n += x.shown; tot.trail += x.trail.count; tot.mixed += x.mixed.count; tot.looked += x.looked.count; tot.open += x.open.count; if (x.cut) tot.cut++; if (!x.closes) tot.off++; });
+      if (tot.open) sw.push(plural(tot.open, 'input') + ' not looked at yet: nothing is known about where ' + (tot.open === 1 ? 'it' : 'they') + ' came from, and that is not the same as not from the case.');
+      if (tot.mixed) sw.push(plural(tot.mixed, 'input') + ' may include money from the starting point: a range, not a split.');
+      if (tot.cut) sw.push('The search stopped at its limit of transactions in ' + plural(tot.cut, 'deposit') + '.');
+      if (tot.off) sw.push('The groups do not add up to what went in for ' + plural(tot.off, 'deposit') + '.');
+      sw.push('Only what is in this report was looked at, ' + plural(sr.items[0].depth, 'step') + ' back at most: money can have come from the starting point by a way that is not loaded.');
+      out.worked.push({ what: 'Where the money of ' + plural(sr.items.length, 'deposit') + ' came from: of ' + plural(tot.n, 'input') + ', ' + tot.trail + ' from the starting point, ' + tot.mixed + ' may include it, ' + tot.looked + ' looked at with none found, ' + tot.open + ' not looked at yet.',
+                        rests: 'The coin-by-coin ledger of where the money is now, and the transactions that made each input. Each input is counted and put in one group: there is no share and no score.', weakens: sw });
+    }
+
     var flagged = txs.filter(function (n) { return (an.tx[n.id] || { flags: [] }).flags.length; }), kinds = {};
     flagged.forEach(function (n) { an.tx[n.id].flags.forEach(function (f) { kinds[f.short] = (kinds[f.short] || 0) + 1; }); });
     if (flagged.length) out.guess.push({ what: plural(flagged.length, 'transaction') + ' carry a pattern: ' + Object.keys(kinds).sort().map(function (k) { return k + ' ' + kinds[k]; }).join(', ') + '.',
@@ -381,6 +402,25 @@
         l.rows.forEach(function (r) { h.push('<tr><td>' + esc(r.what) + '</td><td>' + esc(r.rests) + '</td><td><ul class="reasons">' + r.weakens.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul></td></tr>'); });
         h.push('</table>');
       });
+    }
+
+    var wnr = model.whatsNew;
+    if (wnr && wnr.counts) {
+      var wsn = wnr.label || 'the earlier state', wcc = wnr.counts;
+      h.push('<h2>What is new since an earlier state</h2><p class="hint">What the transactions and wallets of this report hold that <b>' + esc(wsn) + '</b> did not. It says what changed in what is loaded, not what is true of the chain: a transaction that is new here may be old on the chain and only new to this canvas, and a coin that is not shown as spent may have been spent where nobody looked. Nothing here is a finding.</p>');
+      if (!wnr.common && wnr.nodes) h.push('<p class="notice">No vertex of the earlier state is in this report: this is probably not the same case.</p>');
+      if (wnr.empty) h.push('<p>Nothing is new since ' + esc(wsn) + '.</p>');
+      else {
+        h.push('<p>' + esc(plural(wcc.tx, 'transaction')) + ' and ' + esc(plural(wcc.wallets, 'wallet')) + ' are new' + (wcc.restingMoved ? ', and ' + esc(plural(wcc.restingMoved, 'entry', 'entries')) + (wcc.restingMoved === 1 ? ' spends' : ' spend') + ' coins that were unspent in the earlier state (listed first)' : '') + '.</p>');
+        wnr.groups.forEach(function (g) {
+          h.push('<h3>' + esc(g.title) + ' (' + esc(g.total) + ')</h3>');
+          if (g.rows.some(function (r) { return r.txid; })) h.push('<table><tr><th>When (UTC)</th><th>Transaction</th><th>What</th></tr>' + g.rows.map(function (r) { return '<tr><td>' + esc(r.time) + '</td><td>' + (r.txid ? '<code>' + esc(r.txid) + '</code>' : '') + '</td><td>' + esc(r.text) + '</td></tr>'; }).join('') + '</table>');
+          else h.push('<ul>' + g.rows.map(function (r) { return '<li>' + esc(r.text) + '</li>'; }).join('') + '</ul>');
+          if (g.more) h.push('<p class="hint">The first ' + esc(g.rows.length) + ' of ' + esc(g.total) + ' are listed.</p>');
+        });
+        if (wnr.confirmed) h.push('<p>' + esc(plural(wnr.confirmed, 'transaction')) + (wnr.confirmed === 1 ? ' was' : ' were') + ' not confirmed in the earlier state and ' + (wnr.confirmed === 1 ? 'is' : 'are') + ' now.</p>');
+        if (wnr.times) h.push('<p>' + esc(plural(wnr.times, 'transaction')) + (wnr.times === 1 ? ' has' : ' have') + ' a first-seen time from an outside service that the earlier state did not have.</p>');
+      }
     }
 
     h.push('<h2>Key findings</h2>');
@@ -512,6 +552,32 @@
           + (by.stopped && by.stopped.count ? '<p class="hint">Not carried through ' + stoppedWords(by.stopped.count, by.stopped.sweeps).noun + ' (' + by.stopped.txids.map(function (x) { return '<code>' + esc(x) + '</code>'; }).join(', ') + '): ' + stoppedWords(by.stopped.count, by.stopped.sweeps).why + ' there.</p>' : '')
           + (by.truncated ? '<p class="hint">The trail was cut short, so this is not all of it.</p>' : ''));
       }
+    }
+
+    var srr = model.sources;
+    if (srr && srr.items && srr.items.length) {
+      var sbt = function (sats) { return esc(Style.fmtBtc(sats)) + ' BTC'; }, sdepth = srr.items[0].depth;
+      h.push('<h2>Where the money of the deposits came from</h2><p class="hint">For each transaction where the trail went into a wallet that a list names (the hand-offs under How far the trace got), its inputs sorted by what the loaded transactions say about the coin each one spends, measured from ' + esc((srr.starts || []).join(', ') || 'the starting point') + '. '
+        + 'A deposit that sweeps many inputs holds money of many people: this says how much of it is traced to the starting point and how much nobody has looked at. It is not a finding and there is no share or score: <i>not looked at yet</i> is not the same as <i>not from there</i>. Only what is on screen when the report is made was looked at: a transaction that was loaded but is not drawn counts as not looked at yet, and an input that is not on screen is counted as not in this report.</p>');
+      var SG = [['trail', 'From the starting point', 'The ledger followed all of each of these coins from the starting point.'],
+                ['mixed', 'May include it', 'The money was mixed with others\' on the way, or lies behind a spend that gave no range: part of the coin can be the starting point\'s.'],
+                ['looked', 'Looked at, none found', 'The transaction that made each coin is loaded, and no coin of the starting point was found within ' + plural(sdepth, 'step') + ' back.'],
+                ['open', 'Not looked at yet', 'The transaction that made each coin is not loaded: nothing is known about where it came from.']];
+      srr.items.forEach(function (x) {
+        h.push('<h3>' + esc(x.service ? 'Deposit into ' + x.service : 'Transaction') + '</h3><p><code>' + esc(x.txid) + '</code> · ' + esc(x.time != null ? t(x.time) : 'not in a block') + ' · ' + esc(plural(x.nIn, 'input')) + ' put ' + sbt(x.total) + ' into it.</p>');
+        h.push('<table><tr><th>Inputs</th><th>Count</th><th>Amount</th><th>What it means</th><th>The biggest</th></tr>' + SG.filter(function (g) { return x[g[0]].count; }).map(function (g) {
+          var q = x[g[0]];
+          return '<tr><td>' + esc(g[1]) + '</td><td class="num">' + esc(q.count) + '</td><td class="num">' + sbt(q.sats) + (g[0] === 'mixed' ? '<div class="hint">of which ' + (q.lo === q.hi ? sbt(q.hi) : esc(Style.fmtBtc(q.lo)) + ' to ' + sbt(q.hi)) + ' can be the starting point\'s</div>' : '') + '</td><td>' + esc(g[2])
+            + (g[0] === 'trail' && q.via ? ' ' + esc(plural(q.via, 'input')) + (q.via === 1 ? ' was' : ' were') + ' made only of its coins by transactions the ledger did not follow (past a wallet with a name).' : '') + '</td><td>'
+            + q.top.map(function (r) { return (r.address ? '<code>' + esc(r.address) + '</code> ' : '') + sbt(r.amount) + (r.label ? ' <span class="hint">' + esc(r.label) + '</span>' : ''); }).join('<br>') + (q.count > q.top.length ? '<br><span class="hint">and ' + esc(q.count - q.top.length) + ' more</span>' : '') + '</td></tr>';
+        }).join('') + '</table>');
+        if (x.missing.count || x.missing.sats) h.push('<p class="hint">' + esc(plural(x.missing.count, 'input')) + (x.missing.sats ? ' (' + sbt(x.missing.sats) + ')' : '') + ' of this transaction are not in this report, so nothing is said of where they came from: they were not on screen, or the transaction is only partly loaded.</p>');
+        if (x.names.length) h.push('<p class="hint">Wallets with a name: ' + x.names.map(function (n) { return esc(n.label) + ' × ' + esc(n.count) + ' (' + sbt(n.sats) + ')'; }).join(', ') + (x.namesMore ? ' and ' + esc(x.namesMore) + ' more' : '') + '.</p>');
+        if (x.frontier) h.push('<p class="hint">Looking further back would load ' + esc(plural(x.frontier.txs, 'transaction')) + ' (' + esc(plural(x.frontier.coins, 'coin')) + ', ' + sbt(x.frontier.sats) + ')' + (x.further ? ', and ' + esc(plural(x.further, 'more transaction')) + (x.further === 1 ? ' lies' : ' lie') + ' beyond those' : '') + '.</p>');
+        if (x.cut) h.push('<p class="hint">The search stopped at its limit of transactions: this may not be all that was found.</p>');
+        if (!x.closes) h.push('<p class="notice">The groups do not add up to what went in.</p>');
+      });
+      if (srr.more) h.push('<p class="hint">The first ' + esc(srr.items.length) + ' of ' + esc(srr.items.length + srr.more) + ' deposits are listed.</p>');
     }
 
     var ls = model.losses;
@@ -655,6 +721,8 @@
       + (cm.length ? '<li><b>Group comparisons</b> are the analyst\'s own choice of two groups. Two transactions close in time, or in one block, are a coincidence to weigh: the number a random spread would give is a yardstick and activity comes in bursts, so the real chance is higher. A habit (version, locktime, sequence, shape, fee rate) is a setting of the wallet software that many wallets share; "what most wallets do" and the share of the transactions on the canvas or in the sampled blocks that do the same say how little or how much agreement is worth. Neither says who controls a wallet.</li>' : '')
       + (model.money && model.money.beyond ? '<li><b>Where the money is now</b> follows coins, never addresses. When a transaction spent these coins together with others, the exact ledger stops there and says how much of each went in. The part headed <i>Past the mixed spends</i> carries on as a range for each coin: the least is what is left when every satoshi from others sits in that coin, the most is all of the money that went in. It uses no rule for how mixed coins are split, so a wide range is the honest answer where much came in from others, and it is not carried through a CoinJoin-like transaction.</li>' : '')
       + (model.trace ? '<li><b>Routes, hand-offs and open ends</b> follow each coin to the transaction that spent it (never a match of addresses), within what was loaded and on screen. A route is not carried across a service wallet unless there is no other way, and then it says so; a step that merges many inputs is named, because coins of other origins join there. A route shows that the money could have travelled that way, not who controls the wallets between. "No route" and a missing hand-off only mean none was found in the loaded transactions.</li>' : '')
+      + (model.whatsNew && model.whatsNew.counts ? '<li><b>What is new</b> compares the vertices of this report with an earlier state of the workspace (a record the page kept before an update from the chain or before a file was merged in, or an older workspace file that was only read for the comparison). A transaction is new when it is loaded now and was not loaded then. It says what changed in what is loaded, never what is true of the chain, and it asked nothing of the chain.</li>' : '')
+      + (model.sources && model.sources.items && model.sources.items.length ? '<li><b>Where a deposit\'s money came from</b> sorts the inputs of a transaction by the coin each one spends: followed to the starting point by the ledger of where the money is now, or made only of such coins by a transaction (' + plural(model.sources.items[0].depth, 'step') + ' back at most), or looked at with none found, or not looked at because the transaction that made the coin is not loaded. Each input is counted once, in one group. There is no share and no score, and not looked at is not the same as not from the case.</li>' : '')
       + '<li>Only loaded transactions can be analysed; loading more can add, change or remove a finding. Names from label packs' + (lk ? ' and from outside look-ups' : '') + ' are third-party claims, shown with the pack or the service they came from.</li>'
       + (llmNotes || model.suggestionsLeft ? '<li><b>Notes from a language model:</b> ' + (llmNotes ? plural(llmNotes, 'note') + (llmNotes === 1 ? ' here includes' : ' here include') + ' words that a model on the analyst\'s own computer wrote and the analyst kept; each says so beside it, and none is a source.' : '')
           + (model.suggestionsLeft ? (llmNotes ? ' ' : '') + plural(model.suggestionsLeft, 'note') + ' a model suggested and the analyst did not keep ' + (model.suggestionsLeft === 1 ? 'is' : 'are') + ' not in this report or its embedded data.' : '') + '</li>' : '')

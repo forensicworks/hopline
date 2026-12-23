@@ -1872,8 +1872,14 @@
     var r = sinceResult(), c = r && r.counts;
     return r ? state.since.rev + ':' + [c.tx, c.wallets, c.spentOut, c.holds, c.confirmed, c.times, c.named].join('/') : '';
   }
-  function sinceSet(snap, kind) { state.since = { snap: snap, kind: kind, rev: ++sinceRevN }; findingsFor = null; updateFindings(); }
-  function sinceClear() { if (!state.since) return; state.since = null; findingsFor = null; updateFindings(); }
+  function sinceSet(snap, kind) { state.since = { snap: snap, kind: kind, rev: ++sinceRevN }; findingsFor = null; updateFindings(); refreshReportSince(); }
+  function sinceClear() { if (!state.since) return; state.since = null; findingsFor = null; updateFindings(); refreshReportSince(); }
+  /** The box in the Export menu that puts what is new in the report: only there while an earlier state is kept, and it says which one. */
+  function refreshReportSince() {
+    var row = $('reportSinceRow'); if (!row) return;
+    row.hidden = !state.since;
+    if (state.since) $('reportSinceText').textContent = ' Include what is new since ' + (state.since.snap.label || 'the earlier state');
+  }
   /** After an update or a merge: the state from before it becomes what "new" is measured from, unless the person compared with a file (that stays the measure) or nothing came of it. True when it was set. */
   function sinceAfter(snap) {
     if (!snap || (state.since && state.since.kind === 'file')) return false;
@@ -7166,11 +7172,14 @@
     var an = analysis(), title = LB.cleanText($('reportTitle').value, 120) || 'Hopline investigation report', by = LB.cleanText($('reportBy').value, 80);
     var base = JSON.parse(IO.toJson(g, { only: vis, view: viewState(), source: sourceBase() }));
     var relayOn = !!($('reportRelay') && $('reportRelay').checked);
+    var repSub = null, repMw = null, repStarts = [], wnRep = null, srcRep = null;                                  // the graph of the report, its money ledger and its starting points: the sections that need them are made after the trace
     var money = null, zone = null, patterns = null, losses = null, periodsRep = [], comparisonsRep = { items: [], off: 0 };                          // computed over what is on screen: the graph of the report is built from its own data
     try {
       var sub = IO.fromJson(JSON.stringify(base)).graph, subAn = AN.analyse(sub, { service: function (a) { return routeHub(ID.addr(a)); } }), onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
+      repSub = sub; repStarts = onScreen;
       if (onScreen.length) {
         var mw = HoplineMoney.where(sub, onScreen, { stop: state.auto.stopLabel ? stopName : null, through: true, mix: coinjoinTx([subAn, an]) });
+        repMw = mw;
         if (mw.received > 0 || mw.coins > 0) { money = reportMoney(mw, onScreen, [subAn, an]); zone = reportZone(mw, sub); }
       }
       patterns = reportPatterns(HoplinePatterns.find(sub, subAn));
@@ -7204,6 +7213,8 @@
       var annotated = IO.annotateHandoffs(trace.handoffs, basisSrc, state.graph);
       trace.handoffs = trace.handoffs.map(function (r, i) { return Object.assign({}, r, { nameBasis: annotated[i].nameBasis || '' }); });
     }
+    if (repSub && state.since && (!$('reportSince') || $('reportSince').checked)) { try { wnRep = WN.forReport(WN.compare(state.since.snap, repSub, sinceOpts())); } catch (e) { wnRep = null; } }       // what is new since the earlier state, over what is on screen
+    if (repSub && repMw && trace && trace.handoffs && trace.handoffs.length) { try { srcRep = SRC.forDeposits(repSub, repMw, repStarts, trace.handoffs, { name: function (id) { return stopName(id) || ''; }, startName: routeName }); } catch (e) { srcRep = null; } }       // where the money of each deposit came from
     var loadedTx = base.nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }).length;
     var groups = traceOn() ? Array.from(state.trace.groups.values()).map(reportGroup).filter(Boolean) : [];
     if (base.view && base.view.trace) { delete base.view.trace.groups; delete base.view.trace.seq; }              // the members of a group are not among this file's vertices: they are listed under groups instead
@@ -7213,11 +7224,13 @@
     if (groups.length) base.evidence.groups = groups;
     if (trace) base.evidence.trace = trace;
     if (comparisonsRep.items.length) base.evidence.comparisons = { items: comparisonsRep.items, leftOut: comparisonsRep.off };
+    if (wnRep) base.evidence.whatsNew = wnRep;
+    if (srcRep) base.evidence.sources = srcRep;
     var leftOut = reportLeftOut(base);
     base.evidence.coverage = leftOut;
     var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
     var model = { title: title, preparedBy: by, generated: Date.now(), madeWith: madeWithText(), evidence: base, nodes: base.nodes, edges: base.edges,
-                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, suggestionsLeft: suggestionsLeft, periods: periodsRep, comparisons: comparisonsRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
+                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, suggestionsLeft: suggestionsLeft, periods: periodsRep, comparisons: comparisonsRep, whatsNew: wnRep, sources: srcRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
                   dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
     return RP.build(model).then(function (r) {
@@ -7530,7 +7543,7 @@
     state.trace = emptyTrace(); state.vgroups = new Map(); state.hidden = new Set(); state.hideUndo = []; state.hideRedo = []; state.arrange = DEFAULT_ARRANGE;
     try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* not allowed here: the old hash stays, harmless */ }
     renderer.cur = new Map(); renderer.target = new Map(); renderer.anim = null;
-    hideStale(); state.updated = null; state.since = null; syncUpdateChip(); cmps.length = 0;
+    hideStale(); state.updated = null; state.since = null; refreshReportSince(); syncUpdateChip(); cmps.length = 0;
     afterGraphChange({ fit: true }); syncSelection(); updateNavUi(); updateTraceUi(); store.del(SAVE_KEY); log('Workspace cleared');
     if (had) toast('Cleared the workspace (' + plural(had, 'vertex', 'vertices') + ').' + (hadName ? ' Its name was cleared too.' : ''), false, snap && !snap.tooBig ? { text: 'Undo clear', fn: undoLoad } : null, 8000);
   }
@@ -7750,7 +7763,7 @@
     $('shareMax').addEventListener('change', function () { state.shareMax = SH.limitOf(this.value); this.value = state.shareMax; savePrefs(); });
     $('shareOut').addEventListener('focus', function () { this.select(); });
     Array.prototype.forEach.call(document.querySelectorAll('[data-export]'), function (b) { b.addEventListener('click', function () { doExport(b.getAttribute('data-export')); }); });
-    $('exportMenu').addEventListener('toggle', function () { if (this.open) refreshPeerHint(); });
+    $('exportMenu').addEventListener('toggle', function () { if (this.open) { refreshPeerHint(); refreshReportSince(); } });
     $('exportVisible').addEventListener('change', refreshPeerHint); $('exportNoPeers').addEventListener('change', refreshPeerHint);
     $('fileSince').addEventListener('change', function () {
       var f = this.files && this.files[0]; this.value = ''; $('exportMenu').open = false;

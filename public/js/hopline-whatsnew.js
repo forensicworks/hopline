@@ -154,18 +154,23 @@
   function utc(sec) { return typeof sec === 'number' && isFinite(sec) ? new Date(sec * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'unconfirmed'; }
   function shortId(s, n) { s = String(s); return s.length > n * 2 + 1 ? s.slice(0, n) + '…' + s.slice(-4) : s; }
   function addrOf(id) { return String(id).replace(/^addr:/, ''); }
-  function who(x) { return (x.name || x.tag ? (x.name || x.tag) + ' ' : '') + shortId(addrOf(x.id), 8); }
+  function who(x, full) { return (x.name || x.tag ? (x.name || x.tag) + ' ' : '') + (full ? addrOf(x.id) : shortId(addrOf(x.id), 8)); }
 
-  /** One line for a row of moved, paid or other, as the page and the command line both say it. */
-  function lineOf(row) {
-    var bits = [utc(row.time), 'tx ' + shortId(row.txid, 8)], dest = row.to.filter(function (x) { return x.hub || x.name || x.tag; });
-    if (row.from.length) bits.push(btc(row.fromAmount) + ' BTC from ' + (row.from.length <= 2 ? row.from.map(who).join(', ') : row.from.length + ' wallets that were here (' + row.from.slice(0, 2).map(who).join(', ') + ', …)'));
+  /**
+   * One line for a row of moved, paid or other, as the page and the command line both say it. `o.bare` leaves out the time and the transaction (a report gives them a column of their own),
+   * `o.full` writes whole addresses where the page shortens them.
+   */
+  function lineOf(row, o) {
+    o = o || {};
+    var full = !!o.full, w = function (x) { return who(x, full); };
+    var bits = o.bare ? [] : [utc(row.time), 'tx ' + shortId(row.txid, 8)], dest = row.to.filter(function (x) { return x.hub || x.name || x.tag; });
+    if (row.from.length) bits.push(btc(row.fromAmount) + ' BTC from ' + (row.from.length <= 2 ? row.from.map(w).join(', ') : row.from.length + ' wallets that were here (' + row.from.slice(0, 2).map(w).join(', ') + ', …)'));
     if (row.kind === 'paid') {
       var old = row.to.filter(function (x) { return !x.isNew; });
-      bits.push(btc(row.toOldAmount) + ' BTC to ' + (old.length <= 2 ? old.map(who).join(', ') : old.length + ' wallets that were here (' + old.slice(0, 2).map(who).join(', ') + ', …)'));
+      bits.push(btc(row.toOldAmount) + ' BTC to ' + (old.length <= 2 ? old.map(w).join(', ') : old.length + ' wallets that were here (' + old.slice(0, 2).map(w).join(', ') + ', …)'));
     } else if (row.service.length) bits.push('to ' + row.service.join(', '));
-    else if (row.to.length === 1) bits.push('to ' + who(row.to[0]) + (row.to[0].isNew ? ' (new)' : ''));
-    else if (row.toCount) bits.push('to ' + row.toCount + ' wallets' + (dest.length ? ' (' + dest.slice(0, 2).map(who).join(', ') + (dest.length > 2 ? ', …' : '') + ')' : ''));
+    else if (row.to.length === 1) bits.push('to ' + w(row.to[0]) + (row.to[0].isNew ? ' (new)' : ''));
+    else if (row.toCount) bits.push('to ' + row.toCount + ' wallets' + (dest.length ? ' (' + dest.slice(0, 2).map(w).join(', ') + (dest.length > 2 ? ', …' : '') + ')' : ''));
     if (row.restingCoins) bits.push(row.restingCoins === 1 ? 'it spent a coin that was unspent in the earlier state' : 'it spent ' + row.restingCoins + ' coins that were unspent in the earlier state');
     if (row.nIn > row.inHave) bits.push('only ' + row.inHave + ' of its ' + row.nIn + ' inputs are loaded');
     if (!row.confirmed) bits.push('unconfirmed');
@@ -179,12 +184,16 @@
     return { text: 'tx ' + shortId(row.txid, 6) + ' → ' + dest, amount: btc(row.toAmount) + ' BTC' };
   }
   /** One line for a coin that is now spent by a transaction that is not new here. */
-  function spentLine(r) {
-    var names = r.wallets.slice(0, 2).map(function (id, i) { return r.names[i] ? r.names[i] + ' ' + shortId(addrOf(id), 8) : shortId(addrOf(id), 8); });
-    return [r.time != null ? utc(r.time) : 'time not known', btc(r.amount) + ' BTC (' + r.coins + (r.coins === 1 ? ' coin' : ' coins') + ') of ' + names.join(', ') + (r.wallets.length > 2 ? ', …' : '') + ' spent in tx ' + shortId(r.txid, 8) + (r.loaded ? '' : ' (not loaded)') + (r.restingCoins ? ' · ' + (r.restingCoins === coinsWord(r) ? 'they were' : r.restingCoins + ' of them were') + ' unspent in the earlier state' : '')].join(' · ');
+  function spentLine(r, o) {
+    o = o || {};
+    var names = r.wallets.slice(0, 2).map(function (id, i) { var a = o.full ? addrOf(id) : shortId(addrOf(id), 8); return r.names[i] ? r.names[i] + ' ' + a : a; });
+    return (o.bare ? [] : [r.time != null ? utc(r.time) : 'time not known']).concat([btc(r.amount) + ' BTC (' + r.coins + (r.coins === 1 ? ' coin' : ' coins') + ') of ' + names.join(', ') + (r.wallets.length > 2 ? ', …' : '') + (o.bare ? ' spent' : ' spent in tx ' + shortId(r.txid, 8)) + (r.loaded ? '' : ' (not loaded)') + (r.restingCoins ? ' · ' + (r.restingCoins === coinsWord(r) ? 'they were' : r.restingCoins + ' of them were') + ' unspent in the earlier state' : '')]).join(' · ');
   }
   function coinsWord(r) { return r.coins; }
-  function holdLine(r) { return btc(r.amount) + ' BTC unspent · ' + who(r); }
+  function holdLine(r, o) { return btc(r.amount) + ' BTC unspent · ' + who(r, !!(o && o.full)); }
+
+  /** One line for a wallet whose tag or label is new or differs. */
+  function namedLine(r, o) { return (o && o.full ? addrOf(r.id) : shortId(addrOf(r.id), 8)) + ': ' + [r.tag, r.label].filter(Boolean).join(' ') + (r.beforeTag || r.beforeLabel ? ' (was ' + [r.beforeTag, r.beforeLabel].filter(Boolean).join(' ') + ')' : ' (new)'); }
 
   /** The whole comparison as lines of text (for the command line and a copy button). */
   function text(res) {
@@ -205,7 +214,7 @@
     section('Other new transactions', res.other, lineOf);
     if (res.confirmed.length) out.push('', 'Confirmed since: ' + res.confirmed.length + ' transactions');
     if (res.times.length) out.push('', 'First-seen times added: ' + res.times.length + ' transactions');
-    section('Names and tags that are new or changed', res.named, function (r) { return shortId(addrOf(r.id), 8) + ': ' + [r.tag, r.label].filter(Boolean).join(' ') + (r.beforeTag || r.beforeLabel ? ' (was ' + [r.beforeTag, r.beforeLabel].filter(Boolean).join(' ') + ')' : ' (new)'); });
+    section('Names and tags that are new or changed', res.named, function (r) { return namedLine(r); });
     if (res.gone) out.push('', res.gone + ' vertices of the earlier state are not in this one.');
     return out;
   }
@@ -224,5 +233,30 @@
     return rows.map(function (r) { return r.map(cell).join(','); }).join('\r\n') + '\r\n';
   }
 
-  return { snapshot: snapshot, compare: compare, text: text, csv: csv, lineOf: lineOf, brief: brief, spentLine: spentLine, holdLine: holdLine, btc: btc, utc: utc, shortId: shortId, TRACKED_TAGS: TRACKED_TAGS };
+  var REPORT_ROWS = 40;                                                 // rows of each group a report lists (the counts are always whole)
+  /**
+   * The comparison in the plain shape a report keeps and embeds: each group with its first `o.cap` rows (40), written with whole addresses and with the time and the transaction apart, and how many
+   * rows were left out; the counts of the comparison; how many transactions were confirmed and how many got a first-seen time. The earlier state is named by its label only.
+   * { label, at, nodes (vertices the earlier state held), common (vertices in both), empty, counts, confirmed, times, groups: [{ key, title, total, more, rows: [{ time, txid, text }] }] }
+   */
+  function forReport(res, o) {
+    var cap = o && typeof o.cap === 'number' ? Math.max(0, o.cap) : REPORT_ROWS, w = { bare: true, full: true };
+    function when(t) { return t != null ? utc(t) : ''; }
+    function group(key, title, rows, fn, extra) {
+      var total = rows.length + (extra || 0);
+      return { key: key, title: title, total: total, more: Math.max(0, total - cap), rows: rows.slice(0, cap).map(fn) };
+    }
+    function txRow(r) { return { time: when(r.time), txid: r.txid, text: lineOf(r, w) }; }
+    var groups = [
+      group('moved', 'Money moved from wallets that were already here', res.moved, txRow),
+      group('spentOut', 'Coins now spent by a transaction that is not new here', res.spentOut, function (r) { return { time: when(r.time), txid: r.txid, text: spentLine(r, w) }; }),
+      group('paid', 'New payments to wallets that were already here', res.paid, txRow),
+      group('holds', 'New wallets that hold unspent coins', res.holds, function (r) { return { time: '', txid: '', text: holdLine(r, w) }; }),
+      group('other', 'Other new transactions', res.other, txRow),
+      group('named', 'Names and tags that are new or changed', res.named, function (r) { return { time: '', txid: '', text: namedLine(r, w) }; }, res.namedMore)
+    ].filter(function (g) { return g.total; });
+    return { label: res.baseline.label, at: res.baseline.at, nodes: res.baseline.nodes, common: res.common, empty: res.empty, counts: Object.assign({}, res.counts), confirmed: res.confirmed.length, times: res.times.length, groups: groups };
+  }
+
+  return { snapshot: snapshot, compare: compare, forReport: forReport, text: text, csv: csv, lineOf: lineOf, brief: brief, spentLine: spentLine, holdLine: holdLine, btc: btc, utc: utc, shortId: shortId, TRACKED_TAGS: TRACKED_TAGS };
 }));

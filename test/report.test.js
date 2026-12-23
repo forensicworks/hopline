@@ -634,3 +634,122 @@ test('report: a model\'s notes that were not kept are counted in the limits and 
   const both = await RP.build(modelOf(g, { known: () => null, suggestionsLeft: 3 }));
   assert.match(bodyOf(both.html), /1 note here includes words that a model[^<]*wrote and the analyst kept[^<]*\. 3 notes a model suggested and the analyst did not keep are not in this report/);
 });
+
+// ---- what is new since an earlier state, and where a deposit's money came from ---------------------------------------------------------------------------------
+const wnRows = (n) => Array.from({ length: n }, (_, i) => ({ time: '2026-12-19 10:0' + i + ' UTC', txid: tid(20 + i), text: (i + 1) + ' BTC from <b>X</b> to Y' }));
+const whatsNew = (over) => Object.assign({ label: 'the file made 2026-12-18 10:00 UTC', at: 1, nodes: 9, common: 4, empty: false, confirmed: 2, times: 1,
+  counts: { tx: 3, wallets: 5, restingMoved: 1, spentOut: 2, moved: 2, paid: 0, other: 1, holds: 1, confirmed: 2, times: 1, named: 1 },
+  groups: [{ key: 'moved', title: 'Money moved from wallets that were already here', total: 2, more: 0, rows: wnRows(2) },
+           { key: 'holds', title: 'New wallets that hold unspent coins', total: 1, more: 0, rows: [{ time: '', txid: '', text: '0.001 BTC unspent · bc1qholder' }] }] }, over);
+const renderOf = (over) => { const m = modelOf(sample(), over); return RP.render(m, RP.evidenceText(m.evidence), 'a'.repeat(64)); };
+const plainOf = (html) => html.replace(/<script type="application\/json"[\s\S]*$/, '');
+
+test('report: what is new says since when, lists each group with whole transaction ids, and says it is not a finding', () => {
+  const html = renderOf({ whatsNew: whatsNew() });
+  assert.ok(html.includes('<h2>What is new since an earlier state</h2>') && html.includes('<b>the file made 2026-12-18 10:00 UTC</b>'));
+  assert.ok(html.includes('not what is true of the chain') && html.includes('Nothing here is a finding'));
+  assert.ok(html.includes('3 transactions and 5 wallets are new, and 1 entry spends coins that were unspent in the earlier state (listed first).'));
+  assert.ok(html.includes('<h3>Money moved from wallets that were already here (2)</h3>') && html.includes('<code>' + tid(20) + '</code>') && html.includes('2026-12-19 10:01 UTC'));
+  assert.ok(html.includes('<ul><li>0.001 BTC unspent · bc1qholder</li></ul>'), 'a group of wallets is a list: no time, no transaction');
+  assert.ok(html.includes('2 transactions were not confirmed in the earlier state and are now.') && html.includes('1 transaction has a first-seen time from an outside service that the earlier state did not have.'));
+  assert.ok(html.indexOf('What is new since an earlier state') > html.indexOf('<h2>Summary</h2>') && html.indexOf('What is new since an earlier state') < html.indexOf('<h2>Key findings</h2>'), 'after the summary, before the findings');
+  assert.ok(!html.includes('The first '), 'nothing was cut, nothing said about it');
+  assert.ok(!/<b>X<\/b>/.test(plainOf(html)), 'what came from the data is escaped');
+});
+
+test('report: what is new says so when nothing is, warns when no vertex is shared, cuts a long group with a count, and is absent without it', () => {
+  const none = renderOf({ whatsNew: whatsNew({ empty: true, groups: [], confirmed: 0, times: 0, counts: { tx: 0, wallets: 0, restingMoved: 0, spentOut: 0 } }) });
+  assert.ok(none.includes('Nothing is new since the file made 2026-12-18 10:00 UTC.') && !none.includes('<h3>Money moved'));
+  assert.ok(!none.includes('are new, and') && !none.includes('transactions and 0 wallets'));
+  const other = renderOf({ whatsNew: whatsNew({ common: 0 }) });
+  assert.ok(other.includes('<p class="notice">No vertex of the earlier state is in this report: this is probably not the same case.</p>'));
+  assert.ok(!renderOf({ whatsNew: whatsNew() }).includes('No vertex of the earlier state'), 'a shared vertex, no warning');
+  assert.ok(!renderOf({ whatsNew: whatsNew({ common: 0, nodes: 0 }) }).includes('No vertex of the earlier state'), 'an earlier state with no vertex at all has none to share: no warning');
+  const cut = renderOf({ whatsNew: whatsNew({ groups: [{ key: 'moved', title: 'Money moved from wallets that were already here', total: 130, more: 90, rows: wnRows(2) }] }) });
+  assert.ok(cut.includes('<h3>Money moved from wallets that were already here (130)</h3>') && cut.includes('<p class="hint">The first 2 of 130 are listed.</p>'));
+  assert.ok(!renderOf({}).includes('What is new since') && !renderOf({}).includes('<b>What is new</b>'), 'no earlier state, no section and no line in the limits');
+  const one = renderOf({ whatsNew: whatsNew({ confirmed: 1, times: 0, counts: { tx: 1, wallets: 1, restingMoved: 1, spentOut: 0 } }) });
+  assert.ok(one.includes('1 transaction and 1 wallet are new, and 1 entry spends coins') && one.includes('1 transaction was not confirmed in the earlier state and is now.'));
+});
+
+test('report: what is new is a row of what the evidence supports, with what would weaken it, and a line in the limits', () => {
+  const m = modelOf(sample(), { whatsNew: whatsNew() }), lg = RP.ledger(m), worked = lg.find((l) => l.level === 'worked');
+  const row = worked.rows.find((r) => /new since/.test(r.what));
+  assert.equal(row.what, '3 transactions and 5 wallets are new since the file made 2026-12-18 10:00 UTC, and 2 spends of coins that were not known to be spent.');
+  assert.ok(/Nothing was asked of the chain/.test(row.rests));
+  assert.ok(row.weakens.some((w) => /may be old on the chain/.test(w)) && row.weakens.some((w) => /hidden or not on screen/.test(w)) && !row.weakens.some((w) => /same case/.test(w)));
+  const empty = RP.ledger(modelOf(sample(), { whatsNew: whatsNew({ empty: true, common: 0 }) })).find((l) => l.level === 'worked').rows.find((r) => /new since|Nothing is new/.test(r.what));
+  assert.equal(empty.what, 'Nothing is new since the file made 2026-12-18 10:00 UTC.');
+  assert.ok(/same case/.test(empty.weakens[0]), 'no shared vertex comes first among what weakens it');
+  assert.ok(renderOf({ whatsNew: whatsNew() }).includes('<li><b>What is new</b> compares the vertices of this report with an earlier state'));
+});
+
+const srcItem = (over) => Object.assign({ service: 'Exchange <i>One</i>', txid: tid(30), time: 1650006000, total: 100000000, nIn: 5, shown: 5, missing: { count: 0, sats: 0 },
+  trail: { count: 1, sats: 30000000, lo: 30000000, hi: 30000000, via: 1, top: [{ address: 'bc1qtrail', amount: 30000000, label: '', lo: 30000000, hi: 30000000, via: true }] },
+  mixed: { count: 1, sats: 20000000, lo: 5000000, hi: 15000000, via: 0, top: [{ address: 'bc1qmixed', amount: 20000000, label: 'Pool <b>1</b>', lo: 5000000, hi: 15000000, via: false }] },
+  looked: { count: 0, sats: 0, lo: 0, hi: 0, via: 0, top: [] },
+  open: { count: 3, sats: 50000000, lo: 0, hi: 0, via: 0, top: [{ address: 'bc1qopen1', amount: 20000000, label: '', lo: 0, hi: 0, via: false }, { address: 'bc1qopen2', amount: 20000000, label: '', lo: 0, hi: 0, via: false }] },
+  names: [{ label: 'Pool <b>1</b>', count: 1, sats: 20000000 }], namesMore: 2, further: 4, depth: 3, cut: false, closes: true, frontier: { level: 0, txs: 3, coins: 3, sats: 50000000 } }, over);
+const sources = (over, item) => Object.assign({ starts: ['THREAT <b>x</b>'], more: 0, items: [srcItem(item)] }, over);
+
+test('report: where a deposit\'s money came from sorts the inputs into four groups with counts, amounts, the biggest of each, and what is not known', () => {
+  const html = renderOf({ sources: sources() }), plain = plainOf(html);
+  assert.ok(html.includes('<h2>Where the money of the deposits came from</h2>') && html.includes('measured from THREAT &lt;b&gt;x&lt;/b&gt;'));
+  assert.ok(html.includes('there is no share or score') && html.includes('<i>not looked at yet</i> is not the same as <i>not from there</i>'));
+  assert.ok(html.includes('a transaction that was loaded but is not drawn counts as not looked at yet, and an input that is not on screen is counted as not in this report.'), 'the report says what it looked at');
+  assert.ok(html.includes('<h3>Deposit into Exchange &lt;i&gt;One&lt;/i&gt;</h3>') && html.includes('<code>' + tid(30) + '</code>') && html.includes('5 inputs put 1.00000000 BTC into it.'));
+  assert.ok(html.includes('<tr><td>From the starting point</td><td class="num">1</td><td class="num">0.30000000 BTC</td>') && html.includes('1 input was made only of its coins by transactions the ledger did not follow'));
+  assert.ok(html.includes('0.20000000 BTC<div class="hint">of which 0.05000000 to 0.15000000 BTC can be the starting point\'s</div>'), 'the mixed group says how much of it can be the starting point\'s');
+  assert.ok(html.includes('<tr><td>Not looked at yet</td><td class="num">3</td><td class="num">0.50000000 BTC</td>') && html.includes('<code>bc1qopen1</code> 0.20000000 BTC<br><code>bc1qopen2</code> 0.20000000 BTC<br><span class="hint">and 1 more</span>'));
+  assert.ok(!html.includes('Looked at, none found'), 'a group with nothing in it is not listed');
+  assert.ok(html.includes('Wallets with a name: Pool &lt;b&gt;1&lt;/b&gt; × 1 (0.20000000 BTC) and 2 more.'));
+  assert.ok(html.includes('Looking further back would load 3 transactions (3 coins, 0.50000000 BTC), and 4 more transactions lie beyond those.'));
+  assert.ok(!/<b>1<\/b>|<i>One<\/i>|<b>x<\/b>/.test(plain), 'nothing from outside is HTML');
+  assert.ok(html.indexOf('Where the money of the deposits came from') > html.indexOf('<h2>Key findings</h2>'));
+});
+
+test('report: where a deposit\'s money came from says when the transaction is partly loaded, the search was cut or the groups do not add up, and cuts a long list of deposits', () => {
+  const html = renderOf({ sources: sources({ more: 3 }, { missing: { count: 2, sats: 4000 }, cut: true, closes: false, names: [], namesMore: 0, frontier: null, further: 0 }) });
+  assert.ok(html.includes('2 inputs (0.00004000 BTC) of this transaction are not in this report, so nothing is said of where they came from: they were not on screen, or the transaction is only partly loaded.'));
+  assert.ok(html.includes('The search stopped at its limit of transactions: this may not be all that was found.') && html.includes('<p class="notice">The groups do not add up to what went in.</p>'));
+  assert.ok(html.includes('The first 1 of 4 deposits are listed.') && !html.includes('Wallets with a name') && !html.includes('Looking further back'));
+  const one = renderOf({ sources: sources({}, { service: '', nIn: 1, shown: 1, total: 5000, trail: { count: 0, sats: 0, lo: 0, hi: 0, via: 0, top: [] }, mixed: { count: 0, sats: 0, lo: 0, hi: 0, via: 0, top: [] }, open: { count: 1, sats: 5000, lo: 0, hi: 0, via: 0, top: [{ address: '', amount: 5000, label: '', lo: 0, hi: 0, via: false }] }, names: [], namesMore: 0, frontier: { level: 1, txs: 1, coins: 1, sats: 5000 }, further: 0 }) });
+  assert.ok(one.includes('<h3>Transaction</h3>') && one.includes('1 input put 0.00005000 BTC into it.') && one.includes('Looking further back would load 1 transaction (1 coin, 0.00005000 BTC).'));
+  assert.ok(!renderOf({}).includes('Where the money of the deposits came from') && !renderOf({ sources: { starts: [], more: 0, items: [] } }).includes('Where the money of the deposits'), 'none, no section');
+});
+
+test('report: where a deposit\'s money came from is a row of what the evidence supports, summed over the deposits, and a line in the limits', () => {
+  const second = srcItem({ txid: tid(31), cut: true, closes: false, open: { count: 2, sats: 3, lo: 0, hi: 0, via: 0, top: [] }, mixed: { count: 0, sats: 0, lo: 0, hi: 0, via: 0, top: [] }, trail: { count: 0, sats: 0, lo: 0, hi: 0, via: 0, top: [] }, looked: { count: 4, sats: 9, lo: 0, hi: 0, via: 0, top: [] }, nIn: 6, shown: 6 });
+  const m = modelOf(sample(), { sources: { starts: ['THREAT'], more: 0, items: [srcItem(), second] } }), row = RP.ledger(m).find((l) => l.level === 'worked').rows.find((r) => /Where the money of/.test(r.what));
+  assert.equal(row.what, 'Where the money of 2 deposits came from: of 11 inputs, 1 from the starting point, 1 may include it, 4 looked at with none found, 5 not looked at yet.');
+  assert.ok(/no share and no score/.test(row.rests));
+  assert.ok(row.weakens.includes('5 inputs not looked at yet: nothing is known about where they came from, and that is not the same as not from the case.'));
+  assert.ok(row.weakens.includes('1 input may include money from the starting point: a range, not a split.'));
+  assert.ok(row.weakens.includes('The search stopped at its limit of transactions in 1 deposit.') && row.weakens.includes('The groups do not add up to what went in for 1 deposit.'));
+  assert.ok(row.weakens.some((w) => /3 steps back at most/.test(w)));
+  const html = renderOf({ sources: sources() });
+  assert.ok(html.includes('<li><b>Where a deposit\'s money came from</b> sorts the inputs of a transaction by the coin each one spends') && html.includes('(3 steps back at most)'));
+  const plain = RP.ledger(modelOf(sample(), { sources: sources({}, { open: { count: 0, sats: 0, lo: 0, hi: 0, via: 0, top: [] }, mixed: { count: 0, sats: 0, lo: 0, hi: 0, via: 0, top: [] } }) })).find((l) => l.level === 'worked').rows.find((r) => /Where the money of/.test(r.what));
+  assert.ok(!plain.weakens.some((w) => /not looked at yet|may include/.test(w)) && !plain.weakens.some((w) => /limit of transactions|do not add up/.test(w)), 'what is not so is not said');
+});
+
+test('report: what is new and where the deposits came from are in the embedded evidence the stated hash covers, and a changed number changes it', async () => {
+  const wn = whatsNew(), src = sources(), build = async (w, s) => { const m = modelOf(sample(), { whatsNew: w, sources: s }); m.evidence.evidence.whatsNew = w; m.evidence.evidence.sources = s; return RP.build(m); };
+  const a = await build(wn, src), b = await build(Object.assign({}, wn, { counts: Object.assign({}, wn.counts, { tx: 4 }) }), src), c = await build(wn, sources({}, { total: 100000001 }));
+  assert.ok(a.text.includes('"whatsNew"') && a.text.includes('"sources"'), 'both are in the embedded data');
+  assert.notEqual(a.hash, b.hash); assert.notEqual(a.hash, c.hash);
+  assert.equal(JSON.parse(a.text).evidence.sources.items[0].trail.count, 1);
+});
+
+test('report: the small things that differ by count or by value are said right', () => {
+  const two = renderOf({ whatsNew: whatsNew({ counts: { tx: 2, wallets: 1, restingMoved: 2, spentOut: 0 } }) });
+  assert.ok(two.includes('and 2 entries spend coins that were unspent in the earlier state'));
+  const one = renderOf({ sources: sources({}, { further: 1 }) });
+  assert.ok(one.includes('and 1 more transaction lies beyond those.') && !one.includes('1 more transactions'));
+  const eq = renderOf({ sources: sources({}, { mixed: { count: 1, sats: 20000000, lo: 7000000, hi: 7000000, via: 0, top: [] } }) });
+  assert.ok(eq.includes('of which 0.07000000 BTC can be the starting point\'s') && !eq.includes('0.07 to'), 'the same least and most is one amount');
+  const nt = renderOf({ sources: sources({}, { time: null }) });
+  assert.ok(nt.includes('</code> · not in a block · 5 inputs put') && !nt.includes('</code> · unknown · 5 inputs'));
+  const m = modelOf(sample(), { sources: { starts: ['S'], more: 0, items: [srcItem({ shown: 2, nIn: 5 })] } });
+  assert.ok(RP.ledger(m).find((l) => l.level === 'worked').rows.find((r) => /Where the money of/.test(r.what)).what.includes('of 2 inputs'), 'the inputs the report holds, not the ones the transaction has');
+});
