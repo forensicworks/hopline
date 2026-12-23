@@ -521,7 +521,7 @@ test('facts --csv NAME writes one table with ids in full, satoshis and ISO times
 test('facts with a starting point adds where the money is now, and the hand-off to a wallet the list names', () => {
   const r = run(['facts', FILE, '--ref', a('c0'), '--md']);
   assert.equal(r.code, 0);
-  assert.ok(r.out.includes('## Where the money is now') && r.out.includes('The money that reached ' + a('c0').replace(/_/g, '\\_')));
+  assert.ok(r.out.includes('## Where the money is now') && r.out.includes('The money that reached ' + a('c0') + ','));
   const sums = run(['facts', FILE, '--ref', a('c0'), '--compact']).json();
   assert.ok(sums.tables.reconciliations.rows.some((x) => x.check === 'money now' && x.subject === a('c0')), 'the sum is named by the whole address');
   assert.ok(!run(['facts', FILE, '--md']).out.includes('## Where the money is now'), 'no starting point, no such section');

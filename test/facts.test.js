@@ -188,7 +188,7 @@ test('markdown: a name from outside is text, never markup or the end of a table 
   const g = scene(); g.nodes.get(ID.addr(adr('a'))).label = 'Shop | <script>alert(1)</script> *x* [l](u)'; g.nodes.get(ID.addr(adr('a'))).tag = 'THREAT';
   const t = FC.markdown(FC.build(modelOf(g, { title: 'T <b>1</b>', preparedBy: 'me | you' })));
   assert.ok(t.includes('Shop \\| \\<script\\>alert(1)\\</script\\> \\*x\\* \\[l\\](u)') && t.includes('# Facts appendix: T \\<b\\>1\\</b\\>') && t.includes('Prepared by me \\| you'));
-  assert.ok(!/(^|[^\\])<script>/.test(t));
+  assert.equal((t.match(/</g) || []).length, (t.match(/\\</g) || []).length, 'every angle bracket that came from outside is escaped');
   assert.ok(t.includes('### Wallets by your tag') && t.includes('| THREAT | 1 |'));
   const many = []; for (let i = 0; i < 12; i++) many.push(tx(100 + i, [[200 + i, 0, 'o' + i, 5000]], [['p' + i, 4000]], 10 * i));
   const f = FC.build(modelOf(build(many, {}))), small = FC.markdown(f);
