@@ -118,7 +118,7 @@ def test_what_is_hidden_is_not_in_either_section(tpage, mock, tmp_path):
     tpage.evaluate("(id) => window.__hopline.hideIds([id])", "addr:" + addr("x2")); settle(tpage)
     html = make_report(tpage, tmp_path).read_text(encoding="utf-8")
     p = plain(html)
-    assert addr("x2") not in p, "not in the readable part"
+    assert addr("x2") not in html, "not in the readable part and not in the data embedded in it: the trace's provenance named it too"
     ev = evidence(html)["evidence"]
     assert addr("x2") not in json.dumps(ev["sources"]) + json.dumps(ev["whatsNew"]), "and not in the data of either section"
     assert "<td class=\"num\">0.00058500 BTC</td>" in p
@@ -131,3 +131,37 @@ def test_a_report_with_no_hand_off_has_no_sources_section_and_a_transaction_meas
     scene(tpage, mock)                                                # exch is not named: the trail meets no service
     html = make_report(tpage, tmp_path).read_text(encoding="utf-8")
     assert "Where the money of the deposits came from" not in plain(html) and '"sources"' not in html
+
+
+def test_a_hidden_wallet_is_not_named_by_the_trace_the_reference_or_the_view_embedded_in_the_report(tpage, mock, tmp_path):
+    """The view is written from the whole workspace. The trace says how each vertex was reached (from which vertex), so a vertex reached from a hidden wallet named it."""
+    prepared(tpage, mock, tmp_path)
+    before = json.loads(tpage.evaluate("() => JSON.stringify(window.__hopline.state.trace.prov.get('tx:%s'))" % tid(82)))
+    assert before and before["via"] == "addr:" + addr("x2"), "the scene reaches transaction 82 from the wallet x2: " + str(before)
+    tpage.evaluate("(id) => window.__hopline.hideIds([id])", "addr:" + addr("x2")); settle(tpage)
+    html = make_report(tpage, tmp_path).read_text(encoding="utf-8")
+    data = evidence(html)
+    view = data["view"]
+    assert addr("x2") not in html and "addr:" + addr("x2") not in json.dumps(view)
+    shown = set(view["trace"]["shown"]) if view.get("trace") else set()
+    assert shown and shown <= {n["id"] for n in data["nodes"]}, "the trace lists only what is in the report"
+    assert all(k in shown and v[0] in shown for k, v in view["trace"]["prov"].items()), "and how a vertex was reached only from a vertex that is in it"
+    assert "tx:" + tid(82) not in view["trace"]["prov"], "the way into the transaction that was reached from the hidden wallet is not said"
+    assert "tx:" + tid(5) in view["trace"]["prov"] or len(view["trace"]["prov"]) >= 1, "the other vertices keep how they were reached"
+    assert "layout" in view and "colorBy" in view, "the rest of the view is kept"
+    assert "hidden" not in view
+
+
+def test_a_wallet_hidden_outside_the_trace_is_not_named_by_the_focus_in_the_embedded_view(tpage, mock, tmp_path):
+    prepared(tpage, mock, tmp_path)
+    tpage.click("#sideTab")
+    tpage.click("#layoutSeg [data-layout=flow]"); settle(tpage)
+    x2 = "addr:" + addr("x2")
+    tpage.evaluate("(id) => window.__hopline.hideIds([id])", x2); settle(tpage)
+    tpage.evaluate("(id) => { window.__hopline.state.focus = id; }", x2)
+    assert tpage.evaluate("(id) => window.__hopline.state.hidden.has(id)", x2), "outside the trace a hidden wallet is on the hidden list"
+    html = make_report(tpage, tmp_path).read_text(encoding="utf-8")
+    view = evidence(html)["view"]
+    assert addr("x2") not in html, "not in the readable part and not in the data embedded in it"
+    assert "hidden" not in view and "focus" not in view
+    assert view["layout"] == "flow", "the rest of the view is kept"

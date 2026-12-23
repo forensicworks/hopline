@@ -753,3 +753,35 @@ test('report: the small things that differ by count or by value are said right',
   const m = modelOf(sample(), { sources: { starts: ['S'], more: 0, items: [srcItem({ shown: 2, nIn: 5 })] } });
   assert.ok(RP.ledger(m).find((l) => l.level === 'worked').rows.find((r) => /Where the money of/.test(r.what)).what.includes('of 2 inputs'), 'the inputs the report holds, not the ones the transaction has');
 });
+
+test('viewFor: the embedded view names only vertices that are in the report: how the trace reached a vertex, the reference, the focus and the groups', () => {
+  const A = 'addr:bc1qaaaa', B = 'addr:bc1qbbbb', H = 'addr:bc1qhidden', X = 'tx:' + tid(1), Y = 'tx:' + tid(2);
+  const view = { layout: 'trace', colorBy: 'tag', periods: [{ name: 'P', from: 1, to: 2 }], filter: { minAmount: 5 }, hidden: [H], name: 'case', routeRef: H, focus: H, focusOn: true,
+    trace: { seed: H, seeds: [H, A], shown: [A, B, H, X, Y], pos: { [A]: [1, 2], [H]: [3, 4], [X]: [5, 6] }, prov: { [X]: [A, 'next'], [Y]: [H, 'prev'], [H]: [A, 'next'], [B]: [Y, 'prev'] }, groups: [{ id: 'g1', members: [H] }], seq: 3 },
+    vgroups: [{ id: 'v1', anchor: A, members: [B, X, H] }, { id: 'v2', anchor: H, members: [A, B] }, { id: 'v3', anchor: A, members: [B, H] }] };
+  const keep = new Set([A, B, X, Y]), before = JSON.stringify(view), out = RP.viewFor(view, keep);
+  assert.equal(JSON.stringify(view), before, 'the view it was given is not changed');
+  assert.deepEqual(out.trace.shown, [A, B, X, Y]);
+  assert.deepEqual([out.trace.seed, out.trace.seeds], [A, [A]], 'the start that is not in the report gives way to the one that is');
+  assert.deepEqual(out.trace.pos, { [A]: [1, 2], [X]: [5, 6] });
+  assert.deepEqual(out.trace.prov, { [X]: [A, 'next'], [B]: [Y, 'prev'] }, 'a vertex reached from one that is not in the report says nothing of how, and one that is not in the report has no entry');
+  assert.ok(!('groups' in out.trace) && !('seq' in out.trace));
+  assert.ok(!('routeRef' in out) && !('focus' in out) && !('hidden' in out));
+  assert.deepEqual(out.vgroups, [{ id: 'v1', anchor: A, members: [B, X] }], 'a group keeps the members that are in the report and needs two of them');
+  assert.deepEqual([out.layout, out.colorBy, out.periods, out.filter, out.focusOn, out.name], ['trace', 'tag', [{ name: 'P', from: 1, to: 2 }], { minAmount: 5 }, true, 'case'], 'the rest of the view is as it was');
+  assert.ok(!JSON.stringify(out).includes('hidden'), 'no trace of the vertex that was not in the report');
+});
+
+test('viewFor: a reference or a focus that is in the report stays, a trace with nothing in the report goes, and a view that is not data is left alone', () => {
+  const A = 'addr:bc1qaaaa', B = 'addr:bc1qbbbb';
+  const out = RP.viewFor({ routeRef: A, focus: B, trace: { seed: A, seeds: [A], shown: [A], pos: {}, prov: {} }, vgroups: [{ id: 'v', anchor: A, members: [B] }] }, new Set([A, B]));
+  assert.deepEqual([out.routeRef, out.focus, out.trace.seed], [A, B, A]);
+  assert.ok(!('vgroups' in out), 'a group of one is no group');
+  const none = RP.viewFor({ trace: { seed: 'addr:x', seeds: ['addr:x'], shown: ['addr:x'], pos: {}, prov: {} }, layout: 'trace' }, new Set([A]));
+  assert.ok(!('trace' in none) && none.layout === 'trace');
+  assert.equal(RP.viewFor(null, new Set()), null); assert.equal(RP.viewFor(undefined, new Set()), undefined);
+  const odd = RP.viewFor({ routeRef: 5, trace: { shown: [A, 7, null], seeds: 'x', pos: null, prov: { [A]: 'nope' } } }, new Set([A]));
+  assert.deepEqual([odd.trace.shown, odd.trace.seeds, odd.trace.pos, odd.trace.prov], [[A], [A], {}, {}], 'whatever is not a vertex id of the report is dropped');
+  const shaped = RP.viewFor({ trace: { seed: 'addr:gone', seeds: ['addr:gone', B], shown: [A, B], prov: { [A]: null, [B]: { 0: A } } } }, new Set([A, B]));
+  assert.deepEqual([shaped.trace.seed, shaped.trace.seeds, shaped.trace.prov], [B, [B], {}], 'the first start that is in the report stands in for the one that is not, and how a vertex was reached is a pair or nothing');
+});
