@@ -11,6 +11,8 @@
  *   node tools/hopline-cli.js route      workspace.json --from A --to B    the route the money took from one wallet or transaction to another (exit code 1 if none)
  *   node tools/hopline-cli.js whatsnew   earlier.json later.json [--text|--csv]  what the later workspace holds that the earlier one did not: money moved from wallets that were already there, coins now spent, new payments, new wallets that hold coins
  *   node tools/hopline-cli.js sources    workspace.json <txid> [--ref R] [--text|--csv]   where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet
+ *   node tools/hopline-cli.js facts      workspace.json [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME]   the facts appendix: only what the data says, as JSON, as Markdown ending with its SHA-256, or one table as csv (timeline, movements, wallets, reconciliations)
+ *   node tools/hopline-cli.js facts      --check appendix.md               whether the text of a facts appendix still has the hash it states (exit code 1 if not)
  *   node tools/hopline-cli.js prompt     workspace.json --task triage|narrative|explain|challenge|ask|next [--focus <ref>] [--question "..."] [--max-rows 60] [--actions] [--json]
  *   node tools/hopline-cli.js check      workspace.json answer.txt         which ids an answer cites that are not in the evidence (exit code 1 if any)
  *   node tools/hopline-cli.js actions    workspace.json answer.txt         the actions in the answer's block, checked against the workspace and worded as the page words them (exit code 1 if there is no readable block)
@@ -27,6 +29,7 @@ var fs = require('fs'), path = require('path');
 var JS = path.join(__dirname, '..', 'public', 'js');
 var IO = require(path.join(JS, 'hopline-io.js')), AN = require(path.join(JS, 'hopline-analysis.js')), DT = require(path.join(JS, 'hopline-detections.js')), AS = require(path.join(JS, 'hopline-assist.js'));
 var LB = require(path.join(JS, 'hopline-labels.js')), PK = require(path.join(JS, 'hopline-packs.js')), RT = require(path.join(JS, 'hopline-route.js')), TM = require(path.join(JS, 'hopline-timing.js'));
+var FC = require(path.join(JS, 'hopline-facts.js')), nodeCrypto = require('crypto');
 var MD = require(path.join(JS, 'hopline-model.js')), TG = require(path.join(JS, 'hopline-tags.js')), WN = require(path.join(JS, 'hopline-whatsnew.js')), XT = require(path.join(JS, 'hopline-external.js')), MN = require(path.join(JS, 'hopline-money.js')), SR = require(path.join(JS, 'hopline-sources.js'));
 
 function fail(msg, code) { process.stderr.write('hopline: ' + msg + '\n'); process.exit(code || 2); }
@@ -39,6 +42,8 @@ function usage() {
     '  detections <workspace.json> [--kind K] [--chain L]  every pattern found, oldest first (K: peel, consolidation, batch, coinjoin, round, swap, omni)',
     '  chains     <workspace.json>                       every possible peel chain with its steps and payments',
     '  focus      <workspace.json> <ref>                 one transaction id, address, peel chain name (P-65a1) or cluster name (C3)',
+    '  facts      <workspace.json> [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME]  the facts appendix: only what the data says, as JSON, Markdown with its SHA-256 or one table as csv (timeline, movements, wallets, reconciliations)',
+    '  facts      --check <appendix.md>                  whether the text of a facts appendix still has the hash it states (exit code 1 if not)',
     '  prompt     <workspace.json> --task T [--focus ref] [--question Q] [--max-rows N] [--actions] [--json]',
     '                                                     the text to give an assistant (T: triage, narrative, explain, challenge, ask, next; ask needs --question; --actions lets the model propose actions)',
     '  actions    <workspace.json> <answer.txt>          the actions in the answer\'s block, checked against the workspace and worded as the page words them (exit code 1 if there is no readable block)',
@@ -56,12 +61,12 @@ function usage() {
 }
 
 function parseArgs(argv) {
-  var out = { _: [], flags: {} }, valued = { '--kind': 1, '--chain': 1, '--task': 1, '--focus': 1, '--question': 1, '--max-rows': 1, '--known': 1, '--packs': 1, '--with': 1, '--generated': 1, '--ref': 1, '--from': 1, '--to': 1 };
+  var out = { _: [], flags: {} }, valued = { '--kind': 1, '--chain': 1, '--task': 1, '--focus': 1, '--question': 1, '--max-rows': 1, '--known': 1, '--packs': 1, '--with': 1, '--generated': 1, '--ref': 1, '--from': 1, '--to': 1, '--since': 1, '--title': 1, '--by': 1 };
   for (var i = 0; i < argv.length; i++) {
     var a = argv[i];
     if (a === '-' || a.slice(0, 2) !== '--') { out._.push(a); continue; }
     if (valued[a]) { if (i + 1 >= argv.length) fail('Option ' + a + ' needs a value.'); out.flags[a.slice(2)] = argv[++i]; }
-    else if (a === '--no-known' || a === '--no-packs' || a === '--compact' || a === '--json' || a === '--help' || a === '--csv' || a === '--text' || a === '--with-peers' || a === '--actions') out.flags[a.slice(2)] = true;
+    else if (a === '--no-known' || a === '--no-packs' || a === '--compact' || a === '--json' || a === '--help' || a === '--csv' || a === '--text' || a === '--with-peers' || a === '--actions' || a === '--md' || a === '--check') out.flags[a.slice(2)] = true;
     else fail('Unknown option ' + a + '. Try: node tools/hopline-cli.js help');
   }
   return out;
@@ -190,6 +195,50 @@ function summaryOf(args, ctx) {
   return AS.summary(ctx.graph, ctx.an, { generated: generated, known: ctx.known, trace: traceOf(args, ctx, false), timing: TM.build(ctx.graph, ctx.an, { peers: !!args.flags['with-peers'], label: timingLabel(ctx.graph), role: timingRole(ctx.graph), trails: timingTrails(args, ctx) }) });
 }
 
+/** The SHA-256 of a text as hex, the way the facts module wants it (a promise, as in the browser). */
+function sha256Hex(text) { return Promise.resolve(nodeCrypto.createHash('sha256').update(text, 'utf8').digest('hex')); }
+
+/**
+ * What the facts appendix is made of, from a saved workspace: the same model the page gives it for what is on screen, here for the whole file. The money, the payments of the victim, the
+ * deposits and what is new are worked out with the same modules the page uses, from the same starting points.
+ */
+function factsModel(args, ctx) {
+  var g = ctx.graph, json = JSON.parse(IO.toJson(g, {})), t = trailOf(args, ctx, false), starts = t.starts || [];
+  var money = null, losses = null, sources = null, whatsNew = null, trace = null;
+  var mixed = function (txid) { var r = ctx.an && ctx.an.tx ? ctx.an.tx.get(MD.ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin' || f.sweep === true; })); };
+  var ledger = null;
+  if (starts.length) {
+    ledger = MN.where(g, starts, { stop: t.name, through: true, mix: mixed });
+    if (ledger.received > 0 || ledger.coins > 0) {
+      var place = function (b) { return { count: b.count, sats: b.sats }; };
+      money = { received: ledger.received, coins: ledger.coins, resting: place(ledger.resting), unchecked: place(ledger.unchecked), movedOn: place(ledger.movedOn),
+                named: place(ledger.named), mixed: { count: ledger.mixed.count, sats: ledger.mixed.sats, foreign: ledger.mixed.foreign }, gap: place(ledger.gap), sum: ledger.sum, off: ledger.off, closes: ledger.closes, truncated: ledger.truncated };
+    }
+  }
+  var victims = [], threats = [];
+  g.nodes.forEach(function (n) { if (n.type !== 'addr') return; if (n.tag === 'VICTIM') victims.push(n.id); else if (n.tag === 'THREAT') threats.push(n.id); });
+  starts.forEach(function (id) { if (/^addr:/.test(id) && threats.indexOf(id) < 0 && victims.indexOf(id) < 0) threats.push(id); });
+  if (victims.length && threats.length) {
+    var lr = require(path.join(JS, 'hopline-losses.js')).find(g, ctx.an, { victims: victims, threats: threats });
+    if (lr.paid.length || lr.returned.length) losses = { paid: lr.paid, returned: lr.returned, paidCount: lr.paid.length, totalPaid: lr.totalPaid, totalReturned: lr.totalReturned, net: lr.net, mixed: lr.mixed };
+  }
+  if (starts.length) { trace = traceWithSources(args, ctx, false); if (trace && !trace.handoffs) trace = null; }
+  if (ledger && trace && trace.handoffs && trace.handoffs.length) { try { sources = SR.forDeposits(g, ledger, starts, trace.handoffs, { name: function (id) { return t.name(id) || ''; }, startName: function (id) { return t.name(id) || id.replace(/^(addr|tx):/, ''); } }); } catch (e) { sources = null; } }
+  if (args.flags.since) {
+    var earlier;
+    try { earlier = IO.fromJson(readText(args.flags.since, 'earlier workspace file')); } catch (e) { fail(e.message); }
+    var seen = function (n) { return XT.firstSeen(n.ext); };
+    var label = earlier.exported != null ? 'the file made ' + new Date(earlier.exported).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'the earlier file';
+    var snap = WN.snapshot(earlier.graph, { label: label, at: earlier.exported, firstSeen: seen });
+    whatsNew = WN.forReport(WN.compare(snap, g, { name: function (id) { return t.name(id) || ''; }, hub: function (id) { return t.hub(id); }, firstSeen: seen, starts: starts }));
+  }
+  var gen = args.flags.generated ? Date.parse(args.flags.generated) : Date.now();
+  return { title: String(args.flags.title || '').slice(0, 120) || 'Hopline investigation', preparedBy: String(args.flags.by || '').slice(0, 80), generated: isNaN(gen) ? Date.now() : gen, madeWith: 'Hopline command line',
+           nodes: json.nodes, edges: json.edges, timeEvidence: XT.timeRows(json.nodes), known: ctx.known || function () { return null; },
+           disagree: function (a) { var k = ctx.known ? ctx.known(a) : null; return k && k.listsDisagree ? k.listsDisagree : ''; }, nameBasis: function (n) { return IO.nameBasis(n, ctx.sources); },
+           starts: starts.map(function (id) { return id.replace(/^(addr|tx):/, ''); }), money: money, losses: losses, trace: trace, sources: sources, whatsNew: whatsNew };
+}
+
 function main(argv) {
   var args = parseArgs(argv), cmd = args._[0];
   if (!cmd || cmd === 'help' || args.flags.help) { process.stdout.write(usage() + '\n'); return 0; }
@@ -207,6 +256,24 @@ function main(argv) {
     var f = AS.focus(ctx.graph, ctx.an, args._[2], { known: ctx.known });
     if (!f) fail('"' + args._[2] + '" is not in the workspace.');
     print(args, f); return 0;
+  }
+  if (cmd === 'facts') {
+    if (args.flags.check) {
+      if (!args._[1]) fail('Name the appendix to check: facts --check appendix.md.');
+      return FC.check(readText(args._[1], 'appendix'), sha256Hex).then(function (r) {
+        if (r.ok) { process.stdout.write('OK: the text above the Integrity heading has the SHA-256 the appendix states (' + r.found + ').\n'); return 0; }
+        process.stdout.write(r.stated ? 'NOT OK: the appendix states ' + r.stated + ' but the text above its Integrity heading has ' + r.found + '. The text was changed after it was made.\n' : 'NOT OK: there is no hash under an Integrity heading in this file.\n');
+        return 1;
+      });
+    }
+    if (args.flags.md && args.flags.csv) fail('Choose --md or --csv, not both.');
+    if (args.flags.csv && FC.TABLES.indexOf(args._[2]) < 0) fail('Name the table: facts <workspace.json> --csv ' + FC.TABLES.join(' | ') + '.');
+    ctx = load(args);
+    var facts = FC.build(factsModel(args, ctx));
+    if (args.flags.csv) { process.stdout.write(FC.csv(facts, args._[2])); return 0; }
+    if (args.flags.md) return FC.seal(FC.markdown(facts), sha256Hex).then(function (text) { process.stdout.write(text); return 0; });
+    print(args, facts);
+    return 0;
   }
   if (cmd === 'prompt') {
     ctx = load(args);
@@ -308,4 +375,5 @@ function main(argv) {
   fail('Unknown command "' + cmd + '". Try: node tools/hopline-cli.js help');
 }
 
-process.exitCode = main(process.argv.slice(2));
+var done = main(process.argv.slice(2));
+if (done && typeof done.then === 'function') done.then(function (code) { process.exitCode = code; }); else process.exitCode = done;

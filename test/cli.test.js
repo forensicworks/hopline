@@ -471,3 +471,129 @@ test('whatsnew with the same file twice has nothing new, and it refuses what it 
 test('whatsnew is in the usage text', () => {
   assert.match(run(['help']).out, /whatsnew\s+<earlier\.json> <later\.json>/);
 });
+
+// ---- facts: the appendix with only what the data says --------------------------------------------------------
+const nodeCrypto = require('crypto');
+const hashAbove = (text) => nodeCrypto.createHash('sha256').update(text.slice(0, text.indexOf('## Integrity')).replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+
+test('facts gives the tables as JSON: a row for each loaded transaction, each sum checked, and the counts that say what it covers', () => {
+  const r = run(['facts', FILE, '--compact']), j = r.json();
+  assert.equal(r.code, 0);
+  assert.deepEqual([j.meta.transactions, j.meta.madeWith, j.meta.title], [6, 'Hopline command line', 'Hopline investigation']);
+  assert.deepEqual(j.tables.timeline.rows.map((x) => x.txid).sort(), [10, 11, 12, 13, 14, 40].map(tid).sort());
+  const sums = j.tables.reconciliations.rows.filter((x) => x.check === 'transaction');
+  assert.equal(sums.filter((x) => x.result === 'adds up').length, 5);
+  const t40 = sums.find((x) => x.subject === tid(40));
+  assert.deepEqual([t40.result, t40.expected_sat, t40.found_sat, t40.difference_sat], ['does not add up', 200, 1000, 800], 'the file says the fee was 200, and six inputs of 10,000 less 59,000 out is 1,000');
+  assert.deepEqual([j.checks.doesNot, j.checks.adds], [1, 5]);
+  assert.ok(j.tables.wallets.rows.some((x) => x.address === BINANCE && x.names_from_lists.startsWith('Binance Hot Wallet')), 'the name from the list, with its list');
+  assert.deepEqual(Object.keys(j.tables), ['timeline', 'movements', 'wallets', 'reconciliations']);
+});
+
+test('facts --md writes Markdown that ends with the SHA-256 of its text, and --check says whether the text is still the one that was hashed', () => {
+  const r = run(['facts', FILE, '--md', '--title', 'Case 12 <b>', '--by', 'A. Analyst', '--generated', '2026-12-23T10:00:00Z']), md = r.out;
+  assert.equal(r.code, 0);
+  assert.ok(md.startsWith('# Facts appendix: Case 12 \\<b\\>\n\nPrepared by A. Analyst · made 2026-12-23 10:00:00 UTC · Hopline command line\n'));
+  assert.ok(md.includes('`' + tid(40) + '`') && md.includes('## Integrity'));
+  assert.equal(new RegExp('`' + hashAbove(md) + '`').test(md.slice(md.indexOf('## Integrity'))), true, 'the hash is that of the text above the heading');
+  const f = path.join(dir, 'facts.md'); fs.writeFileSync(f, md);
+  let c = run(['facts', '--check', f]);
+  assert.equal(c.code, 0); assert.match(c.out, /^OK: the text above the Integrity heading has the SHA-256 the appendix states \([0-9a-f]{64}\)/);
+  fs.writeFileSync(f, md.replace('| Transactions loaded | 6 |', '| Transactions loaded | 7 |'));
+  c = run(['facts', '--check', f]); assert.equal(c.code, 1); assert.match(c.out, /^NOT OK: the appendix states [0-9a-f]{64} but the text above its Integrity heading has [0-9a-f]{64}/);
+  fs.writeFileSync(f, md.replace(/\n/g, '\r\n')); assert.equal(run(['facts', '--check', f]).code, 0, 'a copy that an editor saved with Windows line ends is the same text');
+  fs.writeFileSync(f, md.slice(0, md.indexOf('## Integrity')));
+  c = run(['facts', '--check', f]); assert.equal(c.code, 1); assert.match(c.out, /no hash under an Integrity heading/);
+  assert.match(run(['facts', '--check']).err, /Name the appendix to check/); assert.equal(run(['facts', '--check', path.join(dir, 'nope.md')]).code, 2);
+});
+
+test('facts --csv NAME writes one table with ids in full, satoshis and ISO times, and refuses a name it does not have', () => {
+  const r = run(['facts', FILE, '--csv', 'timeline']), lines = r.out.split('\r\n');
+  assert.equal(r.code, 0);
+  assert.equal(lines[0], 'time_utc,txid,status,block_height,first_seen,inputs,outputs,total_in_sat,total_out_sat,fee_sat,data_source,fetched_utc');
+  assert.equal(lines.length, 6 + 2); assert.ok(lines[1].startsWith('2022-04-15T07:00:00Z,') && lines[1].includes(',' + tid(10) + ',confirmed,700010,'));
+  assert.ok(run(['facts', FILE, '--csv', 'movements']).out.split('\r\n').length > 20);
+  let e = run(['facts', FILE, '--csv']); assert.equal(e.code, 2); assert.match(e.err, /Name the table/);
+  e = run(['facts', FILE, '--csv', 'wallet']); assert.equal(e.code, 2);
+  e = run(['facts', FILE, '--md', '--csv', 'timeline']); assert.equal(e.code, 2); assert.match(e.err, /Choose --md or --csv/);
+});
+
+test('facts with a starting point adds where the money is now, and the hand-off to a wallet the list names', () => {
+  const r = run(['facts', FILE, '--ref', a('c0'), '--md']);
+  assert.equal(r.code, 0);
+  assert.ok(r.out.includes('## Where the money is now') && r.out.includes('The money that reached ' + a('c0') + ','));
+  const sums = run(['facts', FILE, '--ref', a('c0'), '--compact']).json();
+  assert.ok(sums.tables.reconciliations.rows.some((x) => x.check === 'money now' && x.subject === a('c0')), 'the sum is named by the whole address');
+  assert.ok(!run(['facts', FILE, '--md']).out.includes('## Where the money is now'), 'no starting point, no such section');
+});
+
+test('facts --since adds what is new compared with an earlier file, and says so in the text', () => {
+  const { earlier, later } = wnFiles(), r = run(['facts', later, '--since', earlier, '--md']);
+  assert.equal(r.code, 0);
+  assert.ok(r.out.includes('## What is new since an earlier state') && r.out.includes('the file made '));
+  assert.ok(!run(['facts', later, '--md']).out.includes('What is new since'));
+  assert.match(run(['facts', later, '--since', path.join(dir, 'nope.json')]).err, /Could not read earlier workspace file/);
+});
+
+test('facts is in the usage text', () => {
+  const u = run(['help']).out;
+  assert.match(u, /facts\s+<workspace\.json> \[--md \| --csv TABLE\]/); assert.match(u, /facts\s+--check <appendix\.md>/);
+});
+
+// ---- facts: what the command line adds to the page's appendix, rule by rule -----------------------------------
+function factsFile() {
+  const j = JSON.parse(fs.readFileSync(FILE, 'utf8')), node = (id) => j.nodes.find((n) => n.id === id);
+  node('addr:' + a('origin')).tag = 'VICTIM'; node('addr:' + a('c0')).label = 'My start'; node('addr:' + a('c0')).tag = 'THREAT';
+  node('tx:' + tid(10)).ext = { blockcypher: { found: true, seen: true, received: 1650000000 + 10 * 600 - 300, confirmed: 1650000000 + 10 * 600, relay: '203.0.113.9:8333', height: 700010, at: 0 } };
+  j.nodes.push({ id: 'addr:' + a('lonely'), type: 'addr', address: a('lonely') });                                                  // a wallet that no loaded transaction touches
+  const f = path.join(dir, 'facts-ws.json'); fs.writeFileSync(f, JSON.stringify(j)); return f;
+}
+
+test('facts: a named starting point is still given by its whole address, and the money, the hand-off, the victim\'s payments and the deposits come with it', () => {
+  const f = factsFile(), j = run(['facts', f, '--ref', a('c0'), '--compact']).json();
+  assert.deepEqual(j.cases.starts, [a('c0')], 'not the name "My start"');
+  assert.equal(j.tables.reconciliations.rows.find((x) => x.check === 'money now').subject, a('c0'));
+  assert.deepEqual([j.cases.money.received, j.cases.money.resting, j.cases.money.unchecked, j.cases.money.named], [998800, { count: 2, sats: 2052 }, { count: 2, sats: 994922 }, { count: 1, sats: 1026 }]);
+  assert.equal(j.cases.handoffs.length, 1); assert.equal(j.cases.handoffs[0].service, 'Binance Hot Wallet');
+  assert.deepEqual([j.cases.losses.paidCount, j.cases.losses.paid[0].amount, j.cases.losses.net], [1, 998800, 998800], 'the wallet tagged VICTIM paid the wallet tagged THREAT');
+  assert.equal(j.cases.sources.items.length, 1);
+  const md = run(['facts', f, '--ref', a('c0'), '--md']).out;
+  ['## Where the money is now', '## Hand-offs', '## Payments from victim wallets', '## Where the money of the deposits came from', '| Reached the reference | 9 | 0.00998800 |', '| Resting (unspent when read) | 2 | 0.00002052 |', '| At a named wallet | 1 | 0.00001026 |'].forEach((s) => assert.ok(md.includes(s), s));
+  assert.ok(md.includes('Binance Hot Wallet') && md.includes('Deposit into Binance Hot Wallet'));
+});
+
+test('facts: a wallet that is the starting point is where the threat is looked for even when no wallet is tagged THREAT', () => {
+  const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+  j.nodes.find((n) => n.id === 'addr:' + a('origin')).tag = 'VICTIM';
+  const f = path.join(dir, 'victim-only.json'); fs.writeFileSync(f, JSON.stringify(j));
+  const r = run(['facts', f, '--ref', a('c0'), '--compact']).json();
+  assert.deepEqual([r.cases.losses && r.cases.losses.paidCount, r.cases.losses && r.cases.losses.net], [1, 998800]);
+  assert.equal(run(['facts', f, '--compact']).json().cases.losses, null, 'with no starting point and no THREAT there is nobody the victim paid');
+});
+
+test('facts: a starting point nothing reached has no money section, and with no starting point there are no hand-offs and no deposits', () => {
+  const f = factsFile(), none = run(['facts', f, '--ref', a('lonely'), '--compact']).json();
+  assert.equal(none.cases.money, null, 'no coin reached it');
+  assert.ok(!run(['facts', f, '--ref', a('lonely'), '--md']).out.includes('## Where the money is now'));
+  const bare = run(['facts', FILE, '--compact']).json();
+  assert.deepEqual([bare.cases.handoffs, bare.cases.sources, bare.cases.money, bare.cases.losses], [[], null, null, null]);
+  assert.deepEqual(run(['facts', f, '--compact']).json().cases.starts, [a('c0')], 'a wallet tagged THREAT is the starting point when none is saved or named');
+});
+
+test('facts: the names a list gives with who says them, what the names rest on, the lists that disagree, and when a service first saw a transaction', () => {
+  const f = factsFile(), list = path.join(dir, 'disagree-known.js');
+  fs.writeFileSync(list, 'window.HOPLINE_KNOWN = ' + JSON.stringify({ [BINANCE]: { label: 'Binance Hot Wallet', category: 'EXCH', pack: 'one', claims: [{ label: 'Binance Hot Wallet', category: 'EXCH', pack: 'one' }, { label: 'Kraken', category: 'EXCH', pack: 'two' }] } }) + ';\n');
+  const j = run(['facts', f, '--known', list, '--no-packs', '--compact']).json(), w = j.tables.wallets.rows.find((x) => x.address === BINANCE);
+  assert.ok(w.names_from_lists.startsWith('Binance Hot Wallet') && w.names_from_lists.includes('the lists disagree: '), w.names_from_lists);
+  assert.ok(w.name_basis.includes('one: ') && w.name_basis.includes('two: '), w.name_basis);
+  const mine = j.tables.wallets.rows.find((x) => x.address === a('c0'));
+  assert.deepEqual([mine.your_label, mine.your_tag], ['My start', 'THREAT']);
+  assert.deepEqual(j.tables.timeline.rows.find((x) => x.txid === tid(10)).first_seen, [{ time: 1650000000 + 10 * 600 - 300, source: 'BlockCypher' }]);
+  assert.ok(!run(['facts', f, '--md']).out.includes('203.0.113.9'), 'the relay peer is not in it');
+  assert.ok(!JSON.stringify(j).includes('203.0.113.9'));
+});
+
+test('facts: the title and the name of who prepared it are cut at the lengths of the page', () => {
+  const md = run(['facts', FILE, '--md', '--title', 'T'.repeat(130), '--by', 'B'.repeat(90)]).out;
+  assert.ok(md.startsWith('# Facts appendix: ' + 'T'.repeat(120) + '\n') && md.includes('Prepared by ' + 'B'.repeat(80) + ' ·'));
+});

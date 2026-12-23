@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, WN = HoplineWhatsNew, balanceOf = M.balanceOf;
+  var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, FC = HoplineFacts, WN = HoplineWhatsNew, balanceOf = M.balanceOf;
   var ID = M.ID, SH = HoplineShare, MF = HoplineManifest, TXT = HoplineText;
   var HB = HoplineHabitBase;                                                                 // how common a habit is on the chain: a sample of public blocks
   var PD = HoplinePeriods;                                                                   // the periods the analyst marked on the time line
@@ -7164,11 +7164,14 @@
     return r;
   }
 
-  /** The investigation report: what is on screen, as one file with its evidence embedded. */
-  function doReport() {
+  /**
+   * What the report and the facts appendix are both made of: what is on screen, with the money, the losses, the hand-offs, the deposit sources and what is new worked out over that and nothing
+   * else. Null when nothing is on screen. `withImage` asks for the picture of the canvas, which only the report has.
+   */
+  function reportModel(withImage) {
     var g = state.graph; g.refreshDerived();
     var vis = computeView(state.filter, state.keep, focusOpt(), traceOnly(), hiddenOpt());
-    if (!vis.nodes.size) { toast('Nothing on screen to put in a report.', true); return Promise.resolve(false); }
+    if (!vis.nodes.size) return null;
     var an = analysis(), title = LB.cleanText($('reportTitle').value, 120) || 'Hopline investigation report', by = LB.cleanText($('reportBy').value, 80);
     var base = JSON.parse(IO.toJson(g, { only: vis, view: viewState(), source: sourceBase() }));
     var relayOn = !!($('reportRelay') && $('reportRelay').checked);
@@ -7228,17 +7231,47 @@
     if (srcRep) base.evidence.sources = srcRep;
     var leftOut = reportLeftOut(base);
     base.evidence.coverage = leftOut;
-    var image = null; try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ }
+    var image = null; if (withImage) { try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ } }
     var model = { title: title, preparedBy: by, generated: Date.now(), madeWith: madeWithText(), evidence: base, nodes: base.nodes, edges: base.edges,
-                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, suggestionsLeft: suggestionsLeft, periods: periodsRep, comparisons: comparisonsRep, whatsNew: wnRep, sources: srcRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
+                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, suggestionsLeft: suggestionsLeft, starts: repStarts.map(function (id) { return id.replace(/^(addr|tx):/, ''); }), periods: periodsRep, comparisons: comparisonsRep, whatsNew: wnRep, sources: srcRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
                   dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
                   image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
+    return { model: model, base: base, loadedTx: loadedTx };
+  }
+
+  /** The investigation report: what is on screen, as one file with its evidence embedded. */
+  function doReport() {
+    var made = reportModel(true);
+    if (!made) { toast('Nothing on screen to put in a report.', true); return Promise.resolve(false); }
+    var model = made.model, base = made.base, loadedTx = made.loadedTx;
     return RP.build(model).then(function (r) {
       download('hopline-report-' + stamp() + '.html', r.html, 'text/html;charset=utf-8');
       toast('Report written: ' + plural(loadedTx, 'transaction') + ', ' + plural(base.edges.length, 'movement') + '. SHA-256 of its evidence: ' + r.hash.slice(0, 16) + '…', false);
       log('Report SHA-256 ' + r.hash);
       return true;
     }, function (e) { toast('The report could not be made: ' + (e && e.message ? e.message : e), true); return false; });
+  }
+
+  /**
+   * The facts appendix: only what the data says, as Markdown ending with the SHA-256 of its text, or one of its tables as csv. Made from the same model as the report, so it covers the same
+   * vertices. A csv gets the byte-order mark that lets a spreadsheet read the UTF-8; the Markdown stays plain.
+   */
+  function doFacts(table) {
+    var made = reportModel(false);
+    if (!made) { toast('Nothing on screen to put in an appendix.', true); return Promise.resolve(false); }
+    made.model.title = LB.cleanText($('reportTitle').value, 120) || 'Hopline investigation';                       // the report's own default title is about the report
+    var facts = FC.build(made.model), at = stamp();
+    if (table) {
+      download('hopline-facts-' + table + '-' + at + '.csv', '\ufeff' + FC.csv(facts, table), 'text/csv;charset=utf-8');
+      toast('Facts table written: ' + plural(facts.tables[table].rows.length, 'row') + '.', false);
+      return Promise.resolve(true);
+    }
+    return FC.seal(FC.markdown(facts), RP.sha256Hex).then(function (text) {
+      download('hopline-facts-' + at + '.md', text, 'text/markdown;charset=utf-8');
+      var c = facts.checks;
+      toast('Facts appendix written: ' + plural(facts.meta.transactions, 'transaction') + ', ' + plural(facts.meta.movements, 'movement') + '. ' + (c.doesNot ? plural(c.doesNot, 'sum') + ' did not add up: see the table of sums.' : 'Every sum that could be checked adds up.'), !!c.doesNot);
+      return true;
+    }, function (e) { toast('The appendix could not be made: ' + (e && e.message ? e.message : e), true); return false; });
   }
 
   /**
@@ -7312,6 +7345,8 @@
     if (kind === 'since') { if (!g.nodes.size) { toast('Open the newer workspace first, then choose the earlier file to compare it with.', true); return; } $('fileSince').value = ''; $('fileSince').click(); return; }          // the files it lists are chosen, not the ones on screen: it needs no graph
     if (!g.nodes.size) { toast('Nothing to export yet.', true); return; }
     if (kind === 'report') { $('exportMenu').open = false; doReport(); return; }
+    if (kind === 'facts') { $('exportMenu').open = false; doFacts(null); return; }
+    if (/^facts-/.test(kind) && FC.TABLES.indexOf(kind.slice(6)) >= 0) { doFacts(kind.slice(6)); return; }             // a csv: the menu stays open for the next table
     if (kind === 'idlink') { doShareIds(); return; }
     if (kind === 'link') { doShare(); return; }                              // the menu stays open: the link and any warning are shown in it
     g.refreshDerived();
