@@ -178,5 +178,43 @@
     return [head.join(',')].concat(rows).join('\r\n') + '\r\n';
   }
 
-  return { of: of, lines: lines, text: text, csv: csv, btc: btc, utc: utc, shortId: shortId, DEPTH: DEPTH, KEEP_ROWS: KEEP_ROWS };
+  var KEYS = ['trail', 'mixed', 'looked', 'open'];
+  /**
+   * The result in the plain shape a report keeps and embeds: the whole count and amount of each group with its biggest `o.top` inputs (3), the wallets that have a name (the biggest 6, the rest counted),
+   * and what looking further would load (how many transactions, not which). Every input is not kept: the counts are whole and a reader who needs each one has the workspace and the sources command.
+   */
+  function forReport(res, o) {
+    var top = o && typeof o.top === 'number' ? Math.max(0, o.top) : 3, out = { txid: res.txid, time: res.time, total: res.total, nIn: res.nIn, shown: res.shown, missing: { count: res.missing.count, sats: res.missing.sats },
+                                                                          names: res.names.slice(0, 6), namesMore: Math.max(0, res.names.length - 6), further: res.further, depth: res.depth, cut: res.cut, closes: res.closes,
+                                                                          frontier: res.frontier ? { level: res.frontier.level, txs: res.frontier.txids.length, coins: res.frontier.coins, sats: res.frontier.sats } : null };
+    KEYS.forEach(function (k) {
+      var g = res[k];
+      out[k] = { count: g.count, sats: g.sats, lo: g.lo, hi: g.hi, via: g.via, top: res.inputs.filter(function (r) { return r.status === k; }).slice(0, top).map(function (r) { return { address: r.address || '', amount: r.amount, label: r.label || '', lo: r.lo, hi: r.hi, via: !!r.via }; }) };
+    });
+    return out;
+  }
+
+  var DEPOSITS = 12;                                                      // deposits a report lists (the count of the rest is kept)
+  /**
+   * Where the money of each deposit came from, for a report. `handoffs` are the rows of a trace ({ dir, txid, service }); those that put money into a wallet (`dir` is 'deposit') are taken, each
+   * transaction once, in the order given (oldest first), at most `o.limit` (12) of them, and each is sorted over `graph` with `ledger` (the result of HoplineMoney.where) and measured from `starts` (vertex ids).
+   * A transaction that is the only starting point is left out (measured from itself it says nothing), and so is one that is not loaded or has nothing to sort. `o.name(id)` names a wallet and
+   * `o.startName(id)` a starting point. null when there is none; else { starts: [names], items: [forReport(...) with `service`], more (deposits past the limit) }.
+   */
+  function forDeposits(graph, ledger, starts, handoffs, o) {
+    o = o || {};
+    var limit = typeof o.limit === 'number' ? o.limit : DEPOSITS, seen = new Set(), items = [], found = 0, startName = typeof o.startName === 'function' ? o.startName : function (id) { return id; };
+    (handoffs || []).forEach(function (h) {
+      if (!h || h.dir !== 'deposit' || !h.txid || seen.has(h.txid)) return;
+      seen.add(h.txid);
+      if (starts.length === 1 && starts[0] === ID.tx(h.txid)) return;
+      var r = of(graph, h.txid, { share: ledger.shareOf, name: o.name });
+      if (!r || !r.shown) return;
+      found++;
+      if (items.length < limit) { var f = forReport(r); f.service = h.service || ''; items.push(f); }
+    });
+    return items.length ? { starts: starts.map(startName), items: items, more: found - items.length } : null;
+  }
+
+  return { of: of, lines: lines, text: text, csv: csv, forReport: forReport, forDeposits: forDeposits, btc: btc, utc: utc, shortId: shortId, DEPTH: DEPTH, KEEP_ROWS: KEEP_ROWS };
 }));

@@ -223,3 +223,88 @@ test('sources: the words and the files say what is not known, and a cell that lo
   assert.equal(lines[0].split(',')[2], 'status');
   assert.ok(lines.some((l) => l.includes(",'=cmd,")), 'the name that starts with = is kept as text');
 });
+
+test('forReport: whole counts and amounts, the biggest inputs of each group, the frontier as a count, and nothing that is not plain data', () => {
+  const g = build([t1, t2, sweep, t82], spends), r = sourcesOf(g, 5), f = SR.forReport(r);
+  assert.deepEqual(JSON.parse(JSON.stringify(f)), f, 'plain data');
+  assert.deepEqual([f.txid, f.nIn, f.shown, f.total, f.closes, f.depth, f.cut, f.further], [tid(5), 3, 3, 120000, true, 3, false, 1]);
+  assert.deepEqual([f.trail.count, f.trail.sats, f.trail.lo, f.trail.hi, f.looked.count, f.looked.sats, f.open.count, f.open.sats, f.mixed.count], [1, 30000, 30000, 30000, 1, 40000, 1, 50000, 0]);
+  assert.deepEqual(f.open.top, [{ address: adr('x1'), amount: 50000, label: '', lo: 0, hi: 0, via: false }]);
+  assert.deepEqual(f.trail.top.map((x) => [x.address, x.amount, x.lo, x.hi]), [[adr('a'), 30000, 30000, 30000]]);
+  assert.deepEqual(f.frontier, { level: 0, txs: 1, coins: 1, sats: 50000 }, 'how many to load, not which');
+  assert.deepEqual([f.missing, f.names, f.namesMore], [{ count: 0, sats: 0 }, [], 0]);
+  assert.equal(f.inputs, undefined, 'the inputs themselves are not kept');
+});
+
+test('forReport: a group keeps its biggest inputs but counts them all, and a name past the sixth is counted', () => {
+  const ins = [1, 2, 3, 4, 5, 6, 7].map((i) => [70 + i, 0, 'o' + i, 1000 * (8 - i)]);          // seven inputs, none funded by a loaded transaction
+  const many = tx(6, ins, [['exch', 27000]]), g = build([t1, t2, many], { 1: [sp(2), open], 2: [open, open] });
+  const named = (id) => /^addr:bc1qo\d/.test(id) ? 'Shop ' + id.slice(9, 11) : '';
+  const r = SR.of(g, tid(6), { share: ledger(g).shareOf, name: named }), f = SR.forReport(r);
+  assert.deepEqual([f.open.count, f.open.sats, f.open.top.length], [7, 28000, 3], 'seven counted, the biggest three kept');
+  assert.deepEqual(f.open.top.map((x) => x.amount), [7000, 6000, 5000]);
+  assert.deepEqual(SR.forReport(r, { top: 1 }).open.top.length, 1);
+  assert.deepEqual(SR.forReport(r, { top: 0 }).open.top, []);
+  assert.deepEqual([f.names.length, f.namesMore], [6, 1], 'six names, one more counted');
+  assert.equal(f.names[0].label, 'Shop o1', 'the biggest first');
+  assert.equal(f.open.top[0].label, 'Shop o1');
+});
+
+test('forDeposits: each deposit once, withdrawals and what cannot be sorted left out, the start named, and the rest counted past the limit', () => {
+  const g = build([t1, t2, sweep, t82], spends), w = ledger(g), starts = [REF];
+  const hand = [{ dir: 'deposit', txid: tid(5), service: 'Hub <Exchange>' }, { dir: 'deposit', txid: tid(5), service: 'again' }, { dir: 'withdrawal', txid: tid(82), service: 'Hub' },
+                { dir: 'deposit', txid: tid(77), service: 'not loaded' }, null, { dir: 'deposit', service: 'no id' }];
+  const r = SR.forDeposits(g, w, starts, hand, { name: (id) => (id === ID.addr(adr('x1')) ? 'Customer' : ''), startName: (id) => 'start ' + id.slice(0, 8) });
+  assert.deepEqual(JSON.parse(JSON.stringify(r)), r, 'plain data');
+  assert.deepEqual([r.starts, r.more, r.items.length], [['start addr:bc1'], 0, 1]);
+  assert.deepEqual([r.items[0].txid, r.items[0].service, r.items[0].nIn, r.items[0].trail.count, r.items[0].looked.count, r.items[0].open.count], [tid(5), 'Hub <Exchange>', 3, 1, 1, 1], 'the first row names the deposit; the second of the same transaction is not another');
+  assert.deepEqual(r.items[0].names, [{ label: 'Customer', count: 1, sats: 50000 }], 'the page\'s names are used');
+  assert.equal(SR.forDeposits(g, w, starts, [{ dir: 'withdrawal', txid: tid(5), service: 'Hub' }]), null, 'a withdrawal is not a deposit');
+  assert.equal(SR.forDeposits(g, w, starts, []), null);
+  assert.equal(SR.forDeposits(g, w, starts, undefined), null);
+});
+
+test('forDeposits: past the limit the rest are counted, a transaction that is the only starting point is left out, and a name is optional', () => {
+  const sweeps = [6, 7, 8].map((n) => tx(n, [[2, 0, 'a', 30000]], [['exch', 29000]]));
+  const g = build([t1, t2, sweep, t82].concat(sweeps), { 1: [sp(2), open], 2: [sp(5, 0), open] }), w = ledger(g);
+  const hand = [5, 6, 7, 8].map((n) => ({ dir: 'deposit', txid: tid(n), service: 'S' + n }));
+  const two = SR.forDeposits(g, w, [REF], hand, { limit: 2 });
+  assert.deepEqual([two.items.map((x) => x.txid), two.more], [[tid(5), tid(6)], 2], 'the first two in the order given, and two more counted');
+  assert.equal(SR.forDeposits(g, w, [REF], hand, {}).items.length, 4, 'the default limit is above four');
+  assert.equal(SR.forDeposits(g, w, [ID.tx(tid(5))], [{ dir: 'deposit', txid: tid(5), service: 'S' }]), null, 'measured from itself it says nothing');
+  const both = SR.forDeposits(g, w, [ID.tx(tid(5)), REF], [{ dir: 'deposit', txid: tid(5), service: 'S' }]);
+  assert.equal(both.items.length, 1, 'with another starting point it is measured from both');
+  assert.deepEqual(both.starts, [ID.tx(tid(5)), REF], 'without a name function the ids themselves');
+});
+
+test('forDeposits: the limit is twelve by default', () => {
+  const txs = [t1, t2];
+  for (let n = 100; n < 115; n++) txs.push(tx(n, [[2, 0, 'a', 30000]], [['exch', 29000]]));
+  const g = build(txs, { 1: [sp(2), open], 2: [sp(5, 0), open] }), w = ledger(g);
+  const r = SR.forDeposits(g, w, [REF], Array.from({ length: 15 }, (_, i) => ({ dir: 'deposit', txid: tid(100 + i), service: 'S' })));
+  assert.deepEqual([r.items.length, r.more], [12, 3]);
+});
+
+test('forReport: how many transactions the frontier holds is not how many coins, and what is missing, cut or not adding up is kept', () => {
+  const two = tx(5, [[2, 0, 'a', 30000], [81, 0, 'x1', 50000], [81, 1, 'x3', 20000]], [['exch', 99000]]);        // two coins made by the same transaction that is not loaded
+  const g = build([t1, t2, two], { 1: [sp(2), open], 2: [sp(5, 0), open] }), r = sourcesOf(g, 5), f = SR.forReport(r);
+  assert.deepEqual([f.frontier.txs, f.frontier.coins, f.frontier.sats], [1, 2, 70000], 'one transaction to load, for two coins');
+  assert.equal(SR.forReport(sourcesOf(g, 5, { maxTx: 1 })).cut, SR.of(g, tid(5), { share: ledger(g).shareOf, maxTx: 1 }).cut);
+  const cutRes = SR.of(build([t1, t2, sweep, t82], spends), tid(5), { share: ledger(build([t1, t2, sweep, t82], spends)).shareOf, maxTx: 1 });
+  assert.equal(cutRes.cut, true); assert.equal(SR.forReport(cutRes).cut, true, 'the search stopped at its bound, and the report says so');
+  assert.equal(SR.forReport(r).cut, false);
+  const part = build([t1, t2, sweep, t82], spends); part.removeEdge('in:' + tid(5) + ':2'); part.refreshDerived();
+  const fp = SR.forReport(sourcesOf(part, 5));
+  assert.deepEqual([fp.missing.count, fp.missing.sats, fp.shown, fp.nIn], [1, 40000, 2, 3], 'an input the graph does not hold');
+  const off = build([t1, t2, sweep, t82], spends); off.nodes.get(ID.tx(tid(5))).valueIn = 100000;
+  const fo = SR.forReport(sourcesOf(off, 5));
+  assert.equal(fo.closes, false, 'what the groups add up to is more than went in: said, not hidden');
+  assert.equal(SR.forReport(sourcesOf(build([t1, t2, sweep, t82], spends), 5)).closes, true);
+});
+
+test('forDeposits: a transaction none of whose inputs the graph holds has nothing to sort and is left out', () => {
+  const g = build([t1, t2, sweep, t82], spends), w = ledger(g);
+  ['0', '1', '2'].forEach((i) => g.removeEdge('in:' + tid(5) + ':' + i)); g.refreshDerived();
+  assert.equal(SR.of(g, tid(5), { share: w.shareOf }).shown, 0);
+  assert.equal(SR.forDeposits(g, w, [REF], [{ dir: 'deposit', txid: tid(5), service: 'S' }]), null);
+});

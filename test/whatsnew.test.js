@@ -317,3 +317,86 @@ test('coins that were resting and are spent by a transaction that is not loaded 
   assert.equal(r.counts.restingMoved, 1);
   assert.match(WN.csv(r), /spent,[^\r\n]*,1 of 1 coins unspent in the earlier state; spending transaction not loaded\r\n/);
 });
+
+test('forReport: the groups with whole addresses, the time and the transaction apart from the words, and the counts whole', () => {
+  const g = before(), snap = WN.snapshot(g, { label: 'the file made 2026-12-18 10:00', at: 7 });
+  g.addTx(tx(2, [[1, 0, 'aa', 50000]], [['hit', 30000], ['chg', 19000]], 3600));
+  g.addOutspends(tid(2), [{ spent: false }, { spent: false }]);
+  g.addTx(tx(3, [[300, 0, 'zz', 70000]], [['bb', 60000], ['zzchg', 9000]], 100));
+  const res = WN.compare(snap, g, opts), f = WN.forReport(res);
+  assert.deepEqual(JSON.parse(JSON.stringify(f)), f, 'plain data: nothing that is not JSON');
+  assert.deepEqual([f.label, f.at, f.nodes, f.common > 0, f.empty], ['the file made 2026-12-18 10:00', 7, snap.nodes, true, false]);
+  assert.deepEqual(f.counts, res.counts);
+  assert.deepEqual(f.groups.map((x) => [x.key, x.total, x.more, x.rows.length]), [['moved', 1, 0, 1], ['paid', 1, 0, 1], ['holds', 2, 0, 2]]);
+  const moved = f.groups.find((x) => x.key === 'moved').rows[0];
+  assert.equal(moved.txid, tid(2));
+  assert.equal(moved.time, WN.utc(T0 + 3600));
+  assert.ok(moved.text.includes(adr('aa')) && moved.text.includes('HitBTC') && !moved.text.includes(tid(2).slice(0, 8)) && !/UTC/.test(moved.text), 'the whole address, the service, and neither the time nor the transaction in the words');
+  const hold = f.groups.find((x) => x.key === 'holds').rows[0];
+  assert.deepEqual([hold.time, hold.txid], ['', ''], 'a wallet has no time or transaction of its own');
+  assert.ok(hold.text.includes('bc1q') && hold.text.split('bc1q')[1].length >= 20, 'whole wallet address');
+});
+
+test('forReport: a long group is cut to the first rows and says how many were left out; the names count the ones past the cap too', () => {
+  const g = before(), snap = WN.snapshot(g);
+  for (let i = 0; i < 7; i++) g.addTx(tx(10 + i, [[500 + i, 0, 'p' + i, 9000]], [['aa', 8000 - i]], 100 * (i + 1)));
+  const r = WN.compare(snap, g, opts), f = WN.forReport(r, { cap: 3 });
+  const paid = f.groups.find((x) => x.key === 'paid');
+  assert.deepEqual([paid.total, paid.more, paid.rows.length], [7, 4, 3]);
+  assert.deepEqual(paid.rows.map((x) => x.txid), r.paid.slice(0, 3).map((x) => x.txid), 'the first rows in the order of the page');
+  const gn = before();
+  Array.from(gn.nodes.values()).filter((n) => n.type === 'addr').forEach((n, i) => { n.tag = i % 2 ? 'WATCH' : 'THREAT'; });
+  const s2 = WN.snapshot(gn);
+  const named = WN.forReport(WN.compare(s2, gn, opts), {});
+  assert.equal(named.empty, true);
+  assert.equal(named.groups.length, 0, 'a tag that was there before is not new');
+  gn.nodes.get(A('aa')).label = 'Mine'; gn.nodes.get(A('bb')).tag = 'VICTIM';
+  const f2 = WN.forReport(WN.compare(s2, gn, opts)), nm = f2.groups.find((x) => x.key === 'named');
+  assert.equal(nm.total, 2);
+  assert.ok(nm.rows.every((x) => /\(was (THREAT|WATCH)\)/.test(x.text) && !x.time && !x.txid), 'what it was before is said, and a wallet has no time or transaction');
+  assert.ok(nm.rows.some((x) => x.text.startsWith(adr('aa') + ': ') && x.text.includes('Mine')), 'the whole address starts the line');
+});
+
+test('forReport: forty rows of a group by default, and the rest are counted', () => {
+  const g = before(), snap = WN.snapshot(g);
+  for (let i = 0; i < 45; i++) g.addTx(tx(1000 + i, [[2000 + i, 0, 'q' + i, 9000]], [['aa', 8000]], 100 + i));
+  const f = WN.forReport(WN.compare(snap, g, opts)), paid = f.groups.find((x) => x.key === 'paid');
+  assert.deepEqual([paid.total, paid.rows.length, paid.more], [45, 40, 5]);
+  assert.deepEqual(WN.forReport(WN.compare(snap, g, opts), { cap: 0 }).groups.find((x) => x.key === 'paid').rows, [], 'a cap of nothing lists nothing and still counts');
+});
+
+test('forReport: nothing new is said as such, with the confirmed and first-seen counts', () => {
+  const g = before(), snap = WN.snapshot(g, { label: 'x' }), f = WN.forReport(WN.compare(snap, g, opts));
+  assert.deepEqual([f.empty, f.groups.length, f.confirmed, f.times], [true, 0, 0, 0]);
+  const g2 = new Graph(); g2.addTx(tx(1, [[200, 0, 'src', 100000]], [['aa', 50000]], 0, { status: { confirmed: false } })); g2.refreshDerived();
+  const s2 = WN.snapshot(g2, { label: 'y' });
+  g2.nodes.get(T(1)).confirmed = true;
+  const f2 = WN.forReport(WN.compare(s2, g2, opts));
+  assert.equal(f2.confirmed, 1);
+});
+
+test('lineOf and spentLine: bare leaves out the time and the transaction, full writes whole addresses, and the plain call is unchanged', () => {
+  const g = before(), snap = WN.snapshot(g);
+  g.addTx(tx(2, [[1, 0, 'aa', 50000]], [['hit', 30000], ['chg', 19000]], 3600));
+  const r = WN.compare(snap, g, opts), row = r.moved[0], plain = WN.lineOf(row);
+  assert.ok(plain.startsWith(WN.utc(row.time) + ' · tx ' + WN.shortId(row.txid, 8)), 'the page\'s line starts as it did');
+  assert.ok(!plain.includes(adr('aa')), 'the page shortens the address');
+  const bare = WN.lineOf(row, { bare: true, full: true });
+  assert.ok(bare.startsWith('0.0005 BTC from ' + adr('aa')) && !bare.includes('UTC') && !bare.includes(' tx '));
+  assert.equal(WN.lineOf(row, { bare: true }).includes(adr('aa')), false, 'bare alone still shortens');
+  const sp = { time: T0, txid: tid(9), loaded: false, wallets: [A('aa')], names: [''], amount: 5000, coins: 1, restingCoins: 1 };
+  assert.ok(WN.spentLine(sp).includes('spent in tx ' + WN.shortId(tid(9), 8)) && WN.spentLine(sp).startsWith(WN.utc(T0)));
+  const sb = WN.spentLine(sp, { bare: true, full: true });
+  assert.equal(sb, '0.00005 BTC (1 coin) of ' + adr('aa') + ' spent (not loaded) · they were unspent in the earlier state');
+  assert.ok(WN.holdLine({ id: A('aa'), amount: 5000, name: '', tag: '' }, { full: true }).includes(adr('aa')));
+});
+
+test('forReport: more names than the page keeps are counted in the total, and first-seen times are counted', () => {
+  const g = new Graph(); g.addTx(tx(1, [[200, 0, 'src', 100000]], [['aa', 50000]], 0)); g.refreshDerived();
+  const snap = WN.snapshot(g, { firstSeen: () => null });
+  for (let i = 0; i < 205; i++) { const id = ID.addr(adr('w' + i)); g.upsertNode({ id, type: 'addr', address: adr('w' + i), tag: 'WATCH' }); }
+  const r = WN.compare(snap, g, Object.assign({ firstSeen: (n) => (n.loaded ? 5 : null) }, opts)), f = WN.forReport(r), nm = f.groups.find((x) => x.key === 'named');
+  assert.equal(r.named.length, 200); assert.equal(r.namedMore, 5);
+  assert.deepEqual([nm.total, nm.rows.length, nm.more], [205, 40, 165], 'the five the page did not keep are counted too');
+  assert.equal(f.times, 1, 'the one transaction that has a first-seen time now and had none');
+});
