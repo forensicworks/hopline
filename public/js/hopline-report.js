@@ -33,6 +33,38 @@
   function fmtInt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 
   /**
+   * The view as the report embeds it, cut to the vertices that are in the report (`ids`, a Set of vertex ids). The view is written from the whole workspace, so a vertex that was hidden or is not
+   * on screen would be named in it by the way the trace reached another vertex (`prov`), by the reference or the focus, or as a member of a group. Every such place is cut; the rest of the view
+   * (layout, colours, filters, periods) is kept as it is, and what you hid is not listed. Plain data in, a copy out.
+   */
+  function viewFor(view, ids) {
+    if (!view || typeof view !== 'object') return view;
+    var has = function (id) { return typeof id === 'string' && ids.has(id); }, out = JSON.parse(JSON.stringify(view));
+    delete out.hidden;
+    if (out.routeRef != null && !has(out.routeRef)) delete out.routeRef;
+    if (out.focus != null && !has(out.focus)) delete out.focus;
+    var t = out.trace;
+    if (t && typeof t === 'object') {
+      var shown = (Array.isArray(t.shown) ? t.shown : []).filter(has);
+      if (!shown.length) delete out.trace;
+      else {
+        var seeds = (Array.isArray(t.seeds) ? t.seeds : []).filter(has), seed = has(t.seed) ? t.seed : (seeds[0] || shown[0]), pos = {}, prov = {};
+        if (seeds.indexOf(seed) < 0) seeds.unshift(seed);
+        Object.keys(t.pos || {}).forEach(function (id) { if (has(id)) pos[id] = t.pos[id]; });
+        Object.keys(t.prov || {}).forEach(function (id) { var p = t.prov[id]; if (has(id) && Array.isArray(p) && has(p[0])) prov[id] = p; });          // how a vertex was reached names the vertex it was reached from
+        out.trace = Object.assign({}, t, { seed: seed, seeds: seeds, shown: shown, pos: pos, prov: prov });
+        delete out.trace.groups; delete out.trace.seq;                                         // the members of a group are not among the report's vertices: they are listed under groups instead
+      }
+    }
+    if (Array.isArray(out.vgroups)) {
+      out.vgroups = out.vgroups.filter(function (g) { return g && has(g.anchor); }).map(function (g) { return Object.assign({}, g, { members: (Array.isArray(g.members) ? g.members : []).filter(has) }); })
+        .filter(function (g) { return g.members.length >= 2; });                                 // a group needs two members; those that are not on screen are not named
+      if (!out.vgroups.length) delete out.vgroups;
+    }
+    return out;
+  }
+
+  /**
    * The findings of an analysis (HoplineAnalysis.analyse), cut to the vertices that are in the report: has(vertexId) says which. A chain or a cluster keeps only
    * those vertices, so nothing left out can come in through it. Returns the shape build() takes as model.analysis, without `skipped`: { tx, chains, clusters }.
    */
@@ -735,5 +767,5 @@
     return h.join('\n');
   }
 
-  return { build: build, render: render, ledger: ledger, analysisFor: analysisFor, stoppedWords: stoppedWords, esc: esc, evidenceText: evidenceText, sha256Hex: sha256Hex, ZERO: ZERO };
+  return { build: build, render: render, ledger: ledger, analysisFor: analysisFor, viewFor: viewFor, stoppedWords: stoppedWords, esc: esc, evidenceText: evidenceText, sha256Hex: sha256Hex, ZERO: ZERO };
 }));

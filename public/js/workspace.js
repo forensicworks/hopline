@@ -7203,7 +7203,7 @@
       if (r.ext) n.ext = r.ext; else delete n.ext;
     });
     if (base.view) { delete base.view.name; }                                  // the workspace name is for the names of files: it is not in the report
-    if (base.view) delete base.view.hidden;                                    // what you hid is not part of what is reported
+    if (base.view) base.view = RP.viewFor(base.view, new Set(base.nodes.map(function (n) { return n.id; })));       // and nothing that is not in the report is named by it (the trace's provenance, the reference, the focus, groups); what you hid is not listed
     // the report describes what is on screen: a chain or cluster is cut to the vertices that are shown, so nothing hidden leaks in through them
     var found = RP.analysisFor(an, function (id) { return vis.nodes.has(id); }), atx = found.tx, chains = found.chains, clusters = found.clusters;
     var trace = routeTraceData(function (id) { return vis.nodes.has(id); }), rf = routeLit();                      // how far the trace got, cut to what is on screen like the rest
