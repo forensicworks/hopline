@@ -333,10 +333,11 @@
     }
     var sr = model.sources;
     if (sr && sr.items && sr.items.length) {
-      var tot = { n: 0, trail: 0, mixed: 0, looked: 0, open: 0, cut: 0, off: 0 }, sw = [];
-      sr.items.forEach(function (x) { tot.n += x.shown; tot.trail += x.trail.count; tot.mixed += x.mixed.count; tot.looked += x.looked.count; tot.open += x.open.count; if (x.cut) tot.cut++; if (!x.closes) tot.off++; });
+      var tot = { n: 0, trail: 0, mixed: 0, looked: 0, deeper: 0, open: 0, cut: 0, off: 0 }, sw = [];
+      sr.items.forEach(function (x) { tot.n += x.shown; tot.trail += x.trail.count; tot.mixed += x.mixed.count; tot.looked += x.looked.count; tot.deeper += x.looked.deeper || 0; tot.open += x.open.count; if (x.cut) tot.cut++; if (!x.closes) tot.off++; });
       if (tot.open) sw.push(plural(tot.open, 'input') + ' not looked at yet: nothing is known about where ' + (tot.open === 1 ? 'it' : 'they') + ' came from, and that is not the same as not from the case.');
       if (tot.mixed) sw.push(plural(tot.mixed, 'input') + ' may include money from the starting point: a range, not a split.');
+      if (tot.deeper) sw.push(plural(tot.deeper, 'input') + ' looked at with none found ' + (tot.deeper === 1 ? 'has' : 'have') + ' loaded transactions further back than the ' + plural(sr.items[0].depth, 'step') + ' searched: that search stopped at its depth, not at the end of what is loaded.');
       if (tot.cut) sw.push('The search stopped at its limit of transactions in ' + plural(tot.cut, 'deposit') + '.');
       if (tot.off) sw.push('The groups do not add up to what went in for ' + plural(tot.off, 'deposit') + '.');
       sw.push('Only what is in this report was looked at, ' + plural(sr.items[0].depth, 'step') + ' back at most: money can have come from the starting point by a way that is not loaded.');
@@ -606,6 +607,7 @@
         if (x.missing.count || x.missing.sats) h.push('<p class="hint">' + esc(plural(x.missing.count, 'input')) + (x.missing.sats ? ' (' + sbt(x.missing.sats) + ')' : '') + ' of this transaction are not in this report, so nothing is said of where they came from: they were not on screen, or the transaction is only partly loaded.</p>');
         if (x.names.length) h.push('<p class="hint">Wallets with a name: ' + x.names.map(function (n) { return esc(n.label) + ' × ' + esc(n.count) + ' (' + sbt(n.sats) + ')'; }).join(', ') + (x.namesMore ? ' and ' + esc(x.namesMore) + ' more' : '') + '.</p>');
         if (x.frontier) h.push('<p class="hint">Looking further back would load ' + esc(plural(x.frontier.txs, 'transaction')) + ' (' + esc(plural(x.frontier.coins, 'coin')) + ', ' + sbt(x.frontier.sats) + ')' + (x.further ? ', and ' + esc(plural(x.further, 'more transaction')) + (x.further === 1 ? ' lies' : ' lie') + ' beyond those' : '') + '.</p>');
+        if (x.looked.deeper) h.push('<p class="hint">' + esc(plural(x.looked.deeper, 'input')) + ' of those looked at ' + (x.looked.deeper === 1 ? 'has' : 'have') + ' loaded transactions further back than the ' + esc(plural(sdepth, 'step')) + ' searched: the search stopped there, not at the end of what is loaded.</p>');
         if (x.cut) h.push('<p class="hint">The search stopped at its limit of transactions: this may not be all that was found.</p>');
         if (!x.closes) h.push('<p class="notice">The groups do not add up to what went in.</p>');
       });

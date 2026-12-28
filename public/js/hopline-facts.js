@@ -300,6 +300,7 @@
         L.push('### ' + (x.service ? 'Deposit into ' + md(x.service) : 'Transaction') + ' ' + code(x.txid), '', plural(x.nIn, 'input') + ' put ' + btc(x.total) + ' BTC into it' + (x.time != null ? ' (' + utc(x.time) + ')' : '') + '.', '');
         L.push.apply(L, simple(['Inputs', 'Count', 'BTC'], [['From the starting point', x.trail], ['May include it (' + btc(x.mixed.lo) + ' to ' + btc(x.mixed.hi) + ' BTC can be the starting point\'s)', x.mixed], ['Looked at, none found', x.looked], ['Not looked at yet', x.open]].filter(function (r) { return r[1].count; })
           .map(function (r) { return [md(r[0]), String(r[1].count), btc(r[1].sats)]; }).concat(x.missing.count || x.missing.sats ? [['Not in this file', String(x.missing.count), btc(x.missing.sats)]] : [])));
+        if (x.looked && x.looked.deeper) L.push(plural(x.looked.deeper, 'input') + ' of those looked at ' + (x.looked.deeper === 1 ? 'has' : 'have') + ' loaded transactions further back than the ' + plural(x.depth, 'step') + ' searched: the search stopped there, not at the end of what is loaded.', '');
         L.push('');
       });
       if (sr.more) L.push('The first ' + sr.items.length + ' of ' + (sr.items.length + sr.more) + ' deposits are listed.', '');

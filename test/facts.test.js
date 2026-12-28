@@ -215,6 +215,10 @@ test('markdown: where the money is now, the hand-offs, the payments of the victi
   assert.ok(t.includes('## Payments from victim wallets') && t.includes('test payment and main payment') && t.includes('-0.00000500') && t.includes('**0.00059500**') && t.includes('2 transactions that spent coins of both sides are left out.'));
   assert.ok(t.includes('## Where the money of the deposits came from') && t.includes('### Deposit into Hub `' + tid(5) + '`') && t.includes('| From the starting point | 1 | 0.30000000 |') && t.includes('| Not in this file | 1 | 0.00000007 |') && t.includes('The first 1 of 3 deposits are listed.'));
   assert.ok(t.includes('## What is new since an earlier state') && t.includes('2 transactions and 1 wallet are new.') && t.includes('### Money moved (3)') && t.includes('The first 2 of 3 are listed.') && t.includes('\\<i\\>X\\</i\\>'));
+  model.sources.items[0].looked = { count: 1, sats: 500, lo: 0, hi: 0, via: 0, deeper: 1, top: [] };
+  const deeper = FC.markdown(FC.build(modelOf(scene(), model)));
+  assert.ok(deeper.includes('1 input of those looked at has loaded transactions further back than the 3 steps searched: the search stopped there, not at the end of what is loaded.'), 'the appendix says it too');
+  assert.ok(!t.includes('further back than the'), 'and says nothing when no search stopped short');
   const none = FC.markdown(FC.build(modelOf(scene())));
   ['## Where the money is now', '## Hand-offs', '## Payments from victim wallets', '## Where the money of the deposits', '## What is new'].forEach((h) => assert.ok(!none.includes(h), h + ' is not there without data'));
 });

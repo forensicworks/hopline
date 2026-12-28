@@ -10,7 +10,8 @@
  *   mixed    the coin may hold money from the reference but not all of it: the ledger carried a range through a spend that mixed it with others (`lo` to `hi`), or a coin of the reference lies
  *            further back behind a spend the ledger gave no range for (then `lo` is 0 and `hi` the whole coin: nothing is known beyond "it can")
  *   looked   the transaction that made the coin is loaded, and no coin of the reference was found behind it within `depth` steps back. This is what was looked at, not a finding that the money
- *            is from elsewhere: `openBelow` counts the coins further back whose own funding is not loaded
+ *            is from elsewhere: `openBelow` counts the coins further back whose own funding is not loaded, and `deeper` marks an input whose search stopped at `depth` (or at the bound of
+ *            visited transactions) while loaded transactions still lay further back, so it did not reach the end of what is loaded
  *   open     the transaction that made the coin is NOT loaded: nothing is known about where it came from. NOT LOOKED AT is not the same as NOT THE CASE
  *
  * The four add up to what went into the transaction (`missing` is what a partly loaded transaction does not show). `frontier` is what looking further would load: the transactions that made the
@@ -24,7 +25,10 @@
   'use strict';
 
   var ID = Model.ID;
-  var DEPTH = 3;                                                          // steps back through loaded transactions that are searched for a coin of the reference
+  // Steps back through loaded transactions that are searched for a coin of the reference. The ledger stops at a wallet with a name, so a coin made past one is found only by going back to the coin
+  // before it, and a chain of transactions between the two can be long: at 3 steps a deposit 8 transactions from the starting point read "looked at, none found" for money that was the starting point's
+  // (it was found from 6 steps on). What is searched is only what is loaded, and MAX_TX bounds the work, so the depth is generous; an input where it still stops short says so (`deeper`).
+  var DEPTH = 12;
   var MAX_TX = 5000;                                                      // loaded transactions visited while searching (a bound, never a result)
   var KEEP_ROWS = 12;                                                     // rows kept per group for display (the counts are whole, `inputs` holds every input)
 
@@ -34,8 +38,9 @@
    * Where the inputs of `txid` came from. `o`: share(txid, vout) -> { lo, hi, exact } | null (HoplineMoney's result.shareOf), name(vertexId) -> a name or '' for a wallet,
    * depth (default 3), maxTx (default 5000). Returns null for a transaction that is not loaded or has no inputs to speak of (a coinbase).
    * { txid, time, total (what went in, sats), nIn (inputs the transaction has), shown (inputs the graph holds), missing { count, sats } (inputs it does not hold),
-   *   trail, mixed, looked, open: { count, sats, lo, hi (mixed only), via (trail only: made only of the reference's coins past a wallet the ledger did not follow), rows (the biggest KEEP_ROWS) },
-   *   inputs: every input [{ vin, id, address, amount, label, status, lo, hi, prev { txid, vout }, openBelow, reached, via }] biggest first,
+   *   trail, mixed, looked, open: { count, sats, lo, hi (mixed only), via (trail only: made only of the reference's coins past a wallet the ledger did not follow), deeper (looked only: inputs whose search stopped
+   *   short of the end of what is loaded), rows (the biggest KEEP_ROWS) },
+   *   inputs: every input [{ vin, id, address, amount, label, status, lo, hi, prev { txid, vout }, openBelow, reached, via, deeper }] biggest first,
    *   names: [{ label, count, sats }] (the wallets that have a name, biggest first), frontier: null | { level, txids, coins, sats }, further (transactions beyond the frontier that nobody looked at, a count),
    *   closes (the groups and `missing` add up to `total`), depth (steps back that were searched), cut (the search stopped at its bound of visited transactions) }
    */
@@ -59,19 +64,19 @@
       else if (level < was.level) was.level = level;
     }
     function behind(start) {
-      var seen = new Set([start]), queue = [{ t: start, level: 1 }], reached = false, openBelow = 0, k;
+      var seen = new Set([start]), queue = [{ t: start, level: 1 }], reached = false, openBelow = 0, deeper = false, k;
       for (k = 0; k < queue.length; k++) {
         var cur = queue[k];
-        if (over()) break;
+        if (over()) { deeper = true; break; }                              // the bound on visited transactions: what is left in the queue was not searched
         inputsOf(ID.tx(cur.t)).forEach(function (e) {
           var sh = share(e.prev.txid, e.prev.vout);
           if (sh && sh.hi > 0) { reached = true; return; }
           if (!loaded(e.prev.txid)) { openBelow++; open(cur.level, e); return; }
-          if (cur.level >= depth) return;                                  // the search goes no further back than `depth` steps
+          if (cur.level >= depth) { if (!seen.has(e.prev.txid) && inputsOf(ID.tx(e.prev.txid)).length) deeper = true; return; }       // the search goes no further back than `depth` steps: say when a loaded transaction (with inputs of its own) lies beyond
           if (!seen.has(e.prev.txid)) { seen.add(e.prev.txid); queue.push({ t: e.prev.txid, level: cur.level + 1 }); }
         });
       }
-      return { reached: reached, openBelow: openBelow };
+      return { reached: reached, openBelow: openBelow, deeper: deeper };
     }
 
     // A loaded transaction made only of the reference's money: it holds every input it has (their amounts add up to what it took in) and each is a coin the ledger followed, or was made by such a transaction.
@@ -93,7 +98,7 @@
 
     var rows = [], sum = 0;
     inputsOf(tx.id).forEach(function (e) {
-      var a = graph.nodes.get(e.source), r = { vin: e.vin, id: e.source, address: a && a.address ? a.address : null, amount: e.amount, label: name(e.source) || '', status: 'open', lo: 0, hi: 0, prev: { txid: e.prev.txid, vout: e.prev.vout }, openBelow: 0, reached: false, via: false };
+      var a = graph.nodes.get(e.source), r = { vin: e.vin, id: e.source, address: a && a.address ? a.address : null, amount: e.amount, label: name(e.source) || '', status: 'open', lo: 0, hi: 0, prev: { txid: e.prev.txid, vout: e.prev.vout }, openBelow: 0, reached: false, via: false, deeper: false };
       var sh = share(e.prev.txid, e.prev.vout);
       if (sh && sh.exact) { r.status = 'trail'; r.lo = r.hi = e.amount; }
       else if (sh && sh.hi > 0) { r.status = 'mixed'; r.lo = Math.min(sh.lo, e.amount); r.hi = Math.min(sh.hi, e.amount); }
@@ -102,7 +107,7 @@
         else {
           var b = behind(e.prev.txid);
           if (b.reached) { r.status = 'mixed'; r.lo = 0; r.hi = e.amount; r.reached = true; }
-          else { r.status = 'looked'; r.openBelow = b.openBelow; }
+          else { r.status = 'looked'; r.openBelow = b.openBelow; r.deeper = b.deeper; }
         }
       } else open(0, e);
       sum += e.amount; rows.push(r);
@@ -111,10 +116,10 @@
 
     var out = { txid: txid, time: tx.time == null ? null : tx.time, total: typeof tx.valueIn === 'number' ? tx.valueIn : sum, nIn: typeof tx.nIn === 'number' ? tx.nIn : rows.length, shown: rows.length,
                 missing: { count: 0, sats: 0 }, trail: group(), mixed: group(), looked: group(), open: group(), inputs: rows, names: [], frontier: null, further: 0, closes: false, cut: cut, depth: depth };
-    function group() { return { count: 0, sats: 0, lo: 0, hi: 0, via: 0, rows: [] }; }
+    function group() { return { count: 0, sats: 0, lo: 0, hi: 0, via: 0, deeper: 0, rows: [] }; }
     var named = new Map();
     rows.forEach(function (r) {
-      var g = out[r.status]; g.count++; g.sats += r.amount; g.lo += r.lo; g.hi += r.hi; if (r.via) g.via++;
+      var g = out[r.status]; g.count++; g.sats += r.amount; g.lo += r.lo; g.hi += r.hi; if (r.via) g.via++; if (r.deeper) g.deeper++;
       if (g.rows.length < KEEP_ROWS) g.rows.push(r);
       if (r.label) { var w = named.get(r.label); if (!w) named.set(r.label, w = { label: r.label, count: 0, sats: 0 }); w.count++; w.sats += r.amount; }
     });
@@ -149,7 +154,8 @@
     var out = [];
     if (res.trail.count) out.push('From the starting point: ' + plural(res.trail.count, 'input') + ', ' + btc(res.trail.sats) + ' BTC (all of each coin)' + (res.trail.via ? '; ' + res.trail.via + ' of them made only of its coins by transactions the ledger did not follow (past a wallet with a name)' : '') + '.');
     if (res.mixed.count) out.push('May include money from the starting point: ' + plural(res.mixed.count, 'input') + ', ' + btc(res.mixed.sats) + ' BTC in all, of which ' + range(res.mixed.lo, res.mixed.hi) + ' BTC can be the starting point\'s.');
-    if (res.looked.count) out.push('Looked at, no coin of the starting point found within ' + plural(res.depth, 'step') + ' back: ' + plural(res.looked.count, 'input') + ', ' + btc(res.looked.sats) + ' BTC.');
+    if (res.looked.count) out.push('Looked at, no coin of the starting point found within ' + plural(res.depth, 'step') + ' back: ' + plural(res.looked.count, 'input') + ', ' + btc(res.looked.sats) + ' BTC.'
+      + (res.looked.deeper ? ' For ' + res.looked.deeper + ' of them the loaded transactions go on further back than that: the search stopped there, not at the end of what is loaded.' : ''));
     if (res.open.count) out.push('Not looked at yet: ' + plural(res.open.count, 'input') + ', ' + btc(res.open.sats) + ' BTC. Nothing is known about where these came from; that is not the same as "not from the case".');
     if (res.missing.count || res.missing.sats) out.push('Not in this graph: ' + plural(res.missing.count, 'input') + (res.missing.sats ? ', ' + btc(res.missing.sats) + ' BTC' : '') + ' (the transaction is only partly loaded).');
     return out;
@@ -173,8 +179,8 @@
   }
   /** One row per input, for a spreadsheet. Amounts in satoshis. */
   function csv(res) {
-    var head = ['transaction', 'input', 'status', 'amount_sat', 'least_from_start_sat', 'most_from_start_sat', 'wallet', 'name', 'funding_txid', 'funding_vout', 'coins_behind_not_looked_at', 'made_only_of_start_coins'];
-    var rows = res.inputs.map(function (r) { return [res.txid, r.vin, r.status, r.amount, r.lo, r.hi, r.address || '', r.label, r.prev.txid, r.prev.vout, r.openBelow, r.via ? 1 : 0].map(cell).join(','); });
+    var head = ['transaction', 'input', 'status', 'amount_sat', 'least_from_start_sat', 'most_from_start_sat', 'wallet', 'name', 'funding_txid', 'funding_vout', 'coins_behind_not_looked_at', 'made_only_of_start_coins', 'loaded_further_back_than_searched'];
+    var rows = res.inputs.map(function (r) { return [res.txid, r.vin, r.status, r.amount, r.lo, r.hi, r.address || '', r.label, r.prev.txid, r.prev.vout, r.openBelow, r.via ? 1 : 0, r.deeper ? 1 : 0].map(cell).join(','); });
     return [head.join(',')].concat(rows).join('\r\n') + '\r\n';
   }
 
@@ -191,6 +197,7 @@
       var g = res[k];
       out[k] = { count: g.count, sats: g.sats, lo: g.lo, hi: g.hi, via: g.via, top: res.inputs.filter(function (r) { return r.status === k; }).slice(0, top).map(function (r) { return { address: r.address || '', amount: r.amount, label: r.label || '', lo: r.lo, hi: r.hi, via: !!r.via }; }) };
     });
+    out.looked.deeper = res.looked.deeper;                                                           // of the inputs looked at, how many had loaded transactions further back than the search went
     return out;
   }
 
@@ -208,7 +215,7 @@
       if (!h || h.dir !== 'deposit' || !h.txid || seen.has(h.txid)) return;
       seen.add(h.txid);
       if (starts.length === 1 && starts[0] === ID.tx(h.txid)) return;
-      var r = of(graph, h.txid, { share: ledger.shareOf, name: o.name });
+      var r = of(graph, h.txid, { share: ledger.shareOf, name: o.name, depth: o.depth });
       if (!r || !r.shown) return;
       found++;
       if (items.length < limit) { var f = forReport(r); f.service = h.service || ''; items.push(f); }

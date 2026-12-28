@@ -86,6 +86,21 @@ def test_looking_them_up_asks_for_the_transactions_only_and_moves_inputs_between
     assert tpage.locator("#inspBody [data-sources-lookup]").inner_text() == "Look one step further back: 1 transaction", "the coin behind it is not looked at either"
 
 
+def test_a_search_that_stops_at_its_depth_says_so_where_loaded_transactions_go_on_further(tpage, mock):
+    scene(tpage, mock)
+    # the page searches 12 steps back; the world here is too short to reach that, so the search is told to stop after one step
+    tpage.evaluate("() => { const of = window.HoplineSources.of; window.HoplineSources.of = (g, t, o) => of(g, t, Object.assign({}, o, { depth: 1 })); }")
+    tpage.click("#inspBody [data-sources-lookup]")
+    tpage.wait_for_function("() => /From the starting point: 2 inputs/.test(document.getElementById('toast').textContent)", timeout=15000); idle(tpage); settle(tpage)
+    assert "Looked at, none found · 1 input · 0.00040000 BTC" in text(tpage)
+    assert tpage.locator("#inspBody [data-sources-deeper]").count() == 0, "94 is not loaded: the search ended where the loaded transactions end"
+    tpage.click("#inspBody [data-sources-lookup]")
+    tpage.wait_for_function("(id) => { const x = window.__hopline.state.graph.nodes.get(id); return !!(x && x.loaded); }", arg="tx:" + tid(94), timeout=15000); idle(tpage); settle(tpage)
+    note = tpage.locator("#inspBody [data-sources-deeper]")
+    assert note.count() == 1
+    assert note.inner_text() == "1 input of those looked at has loaded transactions further back than the 1 step searched: the search stopped there, not at the end of what is loaded."
+
+
 def test_the_request_limit_cuts_the_look_up_and_the_button_says_so(tpage, mock):
     scene(tpage, mock, max_req=1)
     assert tpage.locator("#inspBody [data-sources-lookup]").inner_text() == "Look up 1 transaction of 2"

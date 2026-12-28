@@ -10,8 +10,8 @@
  *   node tools/hopline-cli.js handoffs   workspace.json [--ref R] [--csv]  where the trails meet a service wallet, as JSON or CSV (from every starting point, or from R)
  *   node tools/hopline-cli.js route      workspace.json --from A --to B    the route the money took from one wallet or transaction to another (exit code 1 if none)
  *   node tools/hopline-cli.js whatsnew   earlier.json later.json [--text|--csv]  what the later workspace holds that the earlier one did not: money moved from wallets that were already there, coins now spent, new payments, new wallets that hold coins
- *   node tools/hopline-cli.js sources    workspace.json <txid> [--ref R] [--text|--csv]   where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet
- *   node tools/hopline-cli.js facts      workspace.json [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME]   the facts appendix: only what the data says, as JSON, as Markdown ending with its SHA-256, or one table as csv (timeline, movements, wallets, reconciliations)
+ *   node tools/hopline-cli.js sources    workspace.json <txid> [--ref R] [--depth N] [--text|--csv]   where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet
+ *   node tools/hopline-cli.js facts      workspace.json [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME] [--depth N]   the facts appendix: only what the data says, as JSON, as Markdown ending with its SHA-256, or one table as csv (timeline, movements, wallets, reconciliations)
  *   node tools/hopline-cli.js facts      --check appendix.md               whether the text of a facts appendix still has the hash it states (exit code 1 if not)
  *   node tools/hopline-cli.js prompt     workspace.json --task triage|narrative|explain|challenge|ask|next [--focus <ref>] [--question "..."] [--max-rows 60] [--actions] [--json]
  *   node tools/hopline-cli.js check      workspace.json answer.txt         which ids an answer cites that are not in the evidence (exit code 1 if any)
@@ -42,7 +42,7 @@ function usage() {
     '  detections <workspace.json> [--kind K] [--chain L]  every pattern found, oldest first (K: peel, consolidation, batch, coinjoin, round, swap, omni)',
     '  chains     <workspace.json>                       every possible peel chain with its steps and payments',
     '  focus      <workspace.json> <ref>                 one transaction id, address, peel chain name (P-65a1) or cluster name (C3)',
-    '  facts      <workspace.json> [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME]  the facts appendix: only what the data says, as JSON, Markdown with its SHA-256 or one table as csv (timeline, movements, wallets, reconciliations)',
+    '  facts      <workspace.json> [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME] [--depth N]  the facts appendix: only what the data says, as JSON, Markdown with its SHA-256 or one table as csv (timeline, movements, wallets, reconciliations)',
     '  facts      --check <appendix.md>                  whether the text of a facts appendix still has the hash it states (exit code 1 if not)',
     '  prompt     <workspace.json> --task T [--focus ref] [--question Q] [--max-rows N] [--actions] [--json]',
     '                                                     the text to give an assistant (T: triage, narrative, explain, challenge, ask, next; ask needs --question; --actions lets the model propose actions)',
@@ -52,7 +52,7 @@ function usage() {
     '  handoffs   <workspace.json> [--ref R] [--csv]     where the trail meets a service wallet or a wallet a sanctions or ransomware list names, as JSON or CSV',
     '  route      <workspace.json> --from A --to B       the route the money took from one wallet or transaction to another (exit code 1 if there is none)',
     '  whatsnew   <earlier.json> <later.json> [--text|--csv]  what the later workspace holds that the earlier one did not: money moved from wallets that were already there, coins now spent, new payments, new wallets that hold coins (JSON, readable text or CSV)',
-    '  sources    <workspace.json> <txid> [--ref R] [--text|--csv]  where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet',
+    '  sources    <workspace.json> <txid> [--ref R] [--depth N] [--text|--csv]  where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet',
     '',
     'A file name of - reads standard input. Options: --known <file>, --packs <folder>, --with <id,id>, --no-packs, --no-known, --generated <ISO time>, --compact, --with-peers (relay peers in the timing block).',
     'For trace, handoffs and route a wallet is an address and a transaction a 64-character id; --ref defaults to the first starting point saved in the file (the hand-offs of trace and handoffs run from every starting point saved in the file unless --ref names one, and each row says which one: from).',
@@ -61,7 +61,7 @@ function usage() {
 }
 
 function parseArgs(argv) {
-  var out = { _: [], flags: {} }, valued = { '--kind': 1, '--chain': 1, '--task': 1, '--focus': 1, '--question': 1, '--max-rows': 1, '--known': 1, '--packs': 1, '--with': 1, '--generated': 1, '--ref': 1, '--from': 1, '--to': 1, '--since': 1, '--title': 1, '--by': 1 };
+  var out = { _: [], flags: {} }, valued = { '--kind': 1, '--chain': 1, '--task': 1, '--focus': 1, '--question': 1, '--max-rows': 1, '--known': 1, '--packs': 1, '--with': 1, '--generated': 1, '--ref': 1, '--from': 1, '--to': 1, '--since': 1, '--title': 1, '--by': 1, '--depth': 1 };
   for (var i = 0; i < argv.length; i++) {
     var a = argv[i];
     if (a === '-' || a.slice(0, 2) !== '--') { out._.push(a); continue; }
@@ -130,6 +130,14 @@ function load(args) {
 
 /** One group of the sources result without its rows (they are listed once, with their status). */
 function groupOut(g) { return { count: g.count, sats: g.sats, least: g.lo, most: g.hi, madeOnlyOfStartCoins: g.via }; }
+
+/** --depth N: how many steps back the sources of a deposit are searched (0 to 100); undefined when it is not given, which is the default of HoplineSources. */
+function depthFlag(args) {
+  if (args.flags.depth == null) return undefined;
+  var n = parseInt(args.flags.depth, 10);
+  if (!(n >= 0 && n <= 100) || String(n) !== String(args.flags.depth).trim()) fail('--depth is a whole number from 0 to 100.');
+  return n;
+}
 
 /** A wallet or a transaction named on the command line: an address, a 64-character id, or a vertex id (addr:... / tx:...). null when it is not in the workspace. */
 function vertexOf(graph, ref) {
@@ -223,7 +231,7 @@ function factsModel(args, ctx) {
     if (lr.paid.length || lr.returned.length) losses = { paid: lr.paid, returned: lr.returned, paidCount: lr.paid.length, totalPaid: lr.totalPaid, totalReturned: lr.totalReturned, net: lr.net, mixed: lr.mixed };
   }
   if (starts.length) { trace = traceWithSources(args, ctx, false); if (trace && !trace.handoffs) trace = null; }
-  if (ledger && trace && trace.handoffs && trace.handoffs.length) { try { sources = SR.forDeposits(g, ledger, starts, trace.handoffs, { name: function (id) { return t.name(id) || ''; }, startName: function (id) { return t.name(id) || id.replace(/^(addr|tx):/, ''); } }); } catch (e) { sources = null; } }
+  if (ledger && trace && trace.handoffs && trace.handoffs.length) { try { sources = SR.forDeposits(g, ledger, starts, trace.handoffs, { depth: depthFlag(args), name: function (id) { return t.name(id) || ''; }, startName: function (id) { return t.name(id) || id.replace(/^(addr|tx):/, ''); } }); } catch (e) { sources = null; } }
   if (args.flags.since) {
     var earlier;
     try { earlier = IO.fromJson(readText(args.flags.since, 'earlier workspace file')); } catch (e) { fail(e.message); }
@@ -362,14 +370,14 @@ function main(argv) {
     if (!st.starts || !st.starts.length) fail('There is no starting point: name one with --ref (a wallet address or a transaction id). A workspace saved from a trace has its starting point.');
     var mixed = function (txid) { var r = ctx.an && ctx.an.tx ? ctx.an.tx.get(MD.ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin' || f.sweep === true; })); };
     var led = MN.where(ctx.graph, st.starts, { stop: st.name, through: true, mix: mixed });
-    var res = SR.of(ctx.graph, stx.txid, { share: led.shareOf, name: function (id) { return st.name(id) || ''; } });
+    var res = SR.of(ctx.graph, stx.txid, { share: led.shareOf, name: function (id) { return st.name(id) || ''; }, depth: depthFlag(args) });
     if (!res) fail('The transaction ' + stx.txid + ' is not loaded in the workspace (or it is a coinbase): there are no inputs to sort.');
     if (args.flags.csv) { process.stdout.write(SR.csv(res)); return 0; }
     if (args.flags.text) { process.stdout.write(SR.text(res) + '\n'); return 0; }
     print(args, { transaction: res.txid, time: res.time, total: res.total, inputs: res.nIn, shown: res.shown, missing: res.missing, depth: res.depth, closes: res.closes,
-                  groups: { trail: groupOut(res.trail), mixed: groupOut(res.mixed), looked: groupOut(res.looked), open: groupOut(res.open) }, names: res.names,
+                  groups: { trail: groupOut(res.trail), mixed: groupOut(res.mixed), looked: Object.assign(groupOut(res.looked), { loadedFurtherBackThanSearched: res.looked.deeper }), open: groupOut(res.open) }, names: res.names,
                   frontier: res.frontier, further: res.further, rows: res.inputs,
-                  note: 'Not looked at yet says nothing about where those coins came from. "trail" is money the ledger followed from the starting point (or a coin made only of such coins past a wallet with a name: madeOnlyOfStartCoins); "mixed" may hold some of it (least to most); "looked" means the funding transaction is loaded and no coin of the starting point was found within the stated steps back.' });
+                  note: 'Not looked at yet says nothing about where those coins came from. "trail" is money the ledger followed from the starting point (or a coin made only of such coins past a wallet with a name: madeOnlyOfStartCoins); "mixed" may hold some of it (least to most); "looked" means the funding transaction is loaded and no coin of the starting point was found within the stated steps back; loadedFurtherBackThanSearched counts the looked-at inputs where loaded transactions lie further back than that (try a larger --depth).' });
     return 0;
   }
   fail('Unknown command "' + cmd + '". Try: node tools/hopline-cli.js help');

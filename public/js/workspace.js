@@ -6233,6 +6233,7 @@
     group('looked', 'Looked at, none found', '#4da3ff', 'The transaction that made each coin is loaded and no coin of the starting point was found within ' + plural(r.depth, 'step') + ' back.');
     group('open', 'Not looked at yet', '#9aa3ad', 'The transaction that made each coin is not loaded: nothing is known about where it came from.');
     box.appendChild(list);
+    if (r.looked.deeper) box.appendChild(el('p', { 'class': 'hint', 'data-sources-deeper': '1', text: plural(r.looked.deeper, 'input') + ' of those looked at ' + (r.looked.deeper === 1 ? 'has' : 'have') + ' loaded transactions further back than the ' + plural(r.depth, 'step') + ' searched: the search stopped there, not at the end of what is loaded.' }));
     if (r.missing.count || r.missing.sats) box.appendChild(el('p', { 'class': 'hint', text: plural(r.missing.count, 'input') + (r.missing.sats ? ' (' + btc(r.missing.sats) + ')' : '') + ' of this transaction are not in the graph: it is only partly loaded.' }));
     if (r.names.length) box.appendChild(el('p', { 'class': 'hint', text: 'Wallets with a name: ' + r.names.slice(0, 4).map(function (x) { return x.label + ' × ' + x.count + ' (' + btc(x.sats) + ')'; }).join(', ') + (r.names.length > 4 ? ' …' : '') + '.' }));
     var fr = r.frontier, acts = [];

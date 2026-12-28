@@ -708,6 +708,18 @@ test('report: where a deposit\'s money came from sorts the inputs into four grou
   assert.ok(html.indexOf('Where the money of the deposits came from') > html.indexOf('<h2>Key findings</h2>'));
 });
 
+test('report: an input looked at whose chain goes on further back than the search says so, for the deposit and among what weakens the finding', () => {
+  const looked = { count: 2, sats: 7000, lo: 0, hi: 0, via: 0, deeper: 1, top: [{ address: 'bc1qlooked', amount: 4000, label: '', lo: 0, hi: 0, via: false }] };
+  const m = modelOf(sample(), { sources: sources({}, { looked: looked, depth: 12 }) }), html = renderOf({ sources: sources({}, { looked: looked, depth: 12 }) });
+  assert.ok(html.includes('1 input of those looked at has loaded transactions further back than the 12 steps searched: the search stopped there, not at the end of what is loaded.'));
+  const row = RP.ledger(m).find((l) => l.level === 'worked').rows.find((r) => /Where the /.test(r.what));
+  assert.ok(row.weakens.some((w) => w === '1 input looked at with none found has loaded transactions further back than the 12 steps searched: that search stopped at its depth, not at the end of what is loaded.'), row.weakens.join(' | '));
+  const two = renderOf({ sources: sources({}, { looked: Object.assign({}, looked, { deeper: 2 }), depth: 12 }) });
+  assert.ok(two.includes('2 inputs of those looked at have loaded transactions further back'));
+  const none = renderOf({ sources: sources({}, { looked: Object.assign({}, looked, { deeper: 0 }) }) }), old = renderOf({ sources: sources({}, { looked: { count: 1, sats: 1000, lo: 0, hi: 0, via: 0, top: [] } }) });
+  assert.ok(!none.includes('further back than the') && !old.includes('further back than the'), 'nothing is said when no search stopped short, or when the model comes from an older version');
+});
+
 test('report: where a deposit\'s money came from says when the transaction is partly loaded, the search was cut or the groups do not add up, and cuts a long list of deposits', () => {
   const html = renderOf({ sources: sources({ more: 3 }, { missing: { count: 2, sats: 4000 }, cut: true, closes: false, names: [], namesMore: 0, frontier: null, further: 0 }) });
   assert.ok(html.includes('2 inputs (0.00004000 BTC) of this transaction are not in this report, so nothing is said of where they came from: they were not on screen, or the transaction is only partly loaded.'));
