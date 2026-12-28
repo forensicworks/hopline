@@ -28,6 +28,7 @@ import sys
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from net_retry import retrying  # noqa: E402
 
 RELEASE = {"version": "1.1.0", "published": "2024-10-27", "doi": "10.5281/zenodo.13999026", "record": "https://zenodo.org/records/13999026",
            "url": "https://zenodo.org/records/13999026/files/ransomwhere.json?download=1", "md5": "8a7bff74ab0dea4186232bc131c5d40f"}
@@ -124,8 +125,11 @@ def convert(data, today=None):
 
 def download(url=None):
     url = url or RELEASE["url"]
-    with urllib.request.urlopen(url, timeout=120) as r:
-        data = r.read(MAX_BYTES + 1)
+
+    def get():
+        with urllib.request.urlopen(url, timeout=120) as r:
+            return r.read(MAX_BYTES + 1)
+    data = retrying("Ransomwhere data", get)                                      # asked again when the network, not Zenodo, failed
     if len(data) > MAX_BYTES:
         raise ListError("The download is larger than expected; refusing it.")
     if url == RELEASE["url"] and hashlib.md5(data).hexdigest() != RELEASE["md5"]:
