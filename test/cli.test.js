@@ -284,6 +284,11 @@ test('sources: the inputs of one transaction sorted into the starting point\'s, 
   r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--csv']);
   assert.equal(r.code, 0); assert.equal(r.out.split('\r\n').length, 8, 'a header, six inputs and the end of the last line');
   assert.match(r.out.split('\r\n')[0], /^transaction,input,status,amount_sat,/);
+  r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--compact']); j = r.json();
+  assert.deepEqual([j.depth, j.groups.looked.loadedFurtherBackThanSearched], [12, 0], 'twelve steps back unless --depth says otherwise');
+  r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--depth', '5', '--compact']); assert.equal(r.code, 0); assert.equal(r.json().depth, 5);
+  r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--depth', '0', '--compact']); assert.equal(r.code, 0); assert.equal(r.json().depth, 0);
+  ['x', '-1', '101', '2.5', ''].forEach((bad) => { r = run(['sources', FILE, tid(40), '--ref', a('c0'), '--depth', bad]); assert.equal(r.code, 2, '--depth ' + bad); assert.match(r.err, /--depth is a whole number from 0 to 100/); });
   r = run(['sources', FILE]); assert.equal(r.code, 2); assert.match(r.err, /Name the transaction/);
   r = run(['sources', FILE, a('c0'), '--ref', a('c0')]); assert.equal(r.code, 2); assert.match(r.err, /is not a transaction in the workspace/);
   r = run(['sources', FILE, tid(40)]); assert.equal(r.code, 2); assert.match(r.err, /no starting point/);
