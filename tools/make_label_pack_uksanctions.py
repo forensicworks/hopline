@@ -27,6 +27,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from btc_address import address_ok  # noqa: E402
+from net_retry import retrying  # noqa: E402
 
 PAGE = "https://www.gov.uk/government/publications/the-uk-sanctions-list"
 URL = "https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml"
@@ -146,8 +147,11 @@ def convert(data, today=None):
 
 def download(url=URL):
     req = urllib.request.Request(url, headers={"User-Agent": "hopline-build-packs"})
-    with urllib.request.urlopen(req, timeout=180) as r:
-        data = r.read(MAX_BYTES + 1)
+
+    def get():
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return r.read(MAX_BYTES + 1)
+    data = retrying("UK Sanctions List", get)                                      # asked again when the network, not the FCDO, failed
     if len(data) > MAX_BYTES:
         raise ListError("The download is larger than expected; refusing it.")
     return data

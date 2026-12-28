@@ -25,12 +25,16 @@ import argparse
 import datetime
 import io
 import json
+import os
 import re
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from net_retry import retrying  # noqa: E402
 
 DEFAULT_URL = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_XML.ZIP"
 PAGE = "https://sanctionslist.ofac.treas.gov/Home/SdnList"
@@ -291,8 +295,10 @@ def convert(data, today=None):
 
 
 def download(url):
-    with urllib.request.urlopen(url, timeout=120) as r:
-        data = r.read(MAX_BYTES + 1)
+    def get():
+        with urllib.request.urlopen(url, timeout=120) as r:
+            return r.read(MAX_BYTES + 1)
+    data = retrying("OFAC list", get)                                              # asked again when the network, not OFAC, failed
     if len(data) > MAX_BYTES:
         raise ListError("The download is larger than expected; refusing it.")
     return data

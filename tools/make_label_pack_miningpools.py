@@ -26,10 +26,12 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from btc_address import address_ok  # noqa: E402
+from net_retry import retrying  # noqa: E402
 
 REPO = "mempool/mining-pools"
 SITE = "https://github.com/" + REPO
@@ -123,8 +125,11 @@ def http_get(url, token=False, timeout=60, limit=MAX_BYTES):
     opener = urllib.request.build_opener(NoRedirect) if token else urllib.request.build_opener()
     if token and os.environ.get("GITHUB_TOKEN"):
         req.add_header("Authorization", "Bearer " + os.environ["GITHUB_TOKEN"])
-    with opener.open(req, timeout=timeout) as r:
-        data = r.read(limit + 1)
+
+    def get():
+        with opener.open(req, timeout=timeout) as r:
+            return r.read(limit + 1)
+    data = retrying(urllib.parse.urlsplit(url).hostname or "download", get)         # asked again when the network, not GitHub, failed; named by its host
     if len(data) > limit:
         raise ListError("%s is larger than expected; refusing it." % url)
     return data
