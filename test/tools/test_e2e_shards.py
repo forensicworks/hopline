@@ -120,3 +120,18 @@ def test_the_command_gives_each_shard_its_own_files_and_all_shards_together_give
         assert printed == expected[i - 1]
         seen += printed
     assert sorted(seen) == sorted("test/e2e/" + p.name for p in e2e_shards.test_files())
+
+
+def test_a_part_cannot_wait_for_hours_on_an_install_that_stalls():
+    """One part of a run once spent 31 minutes in the step that installs Firefox while the others finished in nine, and the refresh of the label packs waits for the whole run.
+    So each install step is cut off and tried again, three times, and every step that can hang has a time limit of its own."""
+    import re
+    text = (ROOT / ".github" / "workflows" / "browser-tests.yml").read_text(encoding="utf-8")
+    steps = {m.group(1): m.group(2) for m in re.finditer(r"      - name: (.+)\n((?:        .*\n|\n)+)", text)}
+    for name in ("Install the font the pages are drawn with", "Install the test tools and Firefox"):
+        step = steps[name]
+        assert re.search(r"for try in 1 2 3; do", step) and "timeout 240 " in step, name + ": each try is cut off after four minutes and there are three"
+        assert re.search(r"timeout-minutes: (\d+)", step) and int(re.search(r"timeout-minutes: (\d+)", step).group(1)) <= 15, name + ": and the step has a limit as well"
+        assert "::error::" in step and "exit 1" in step, name + ": three failed tries fail the part and say why"
+    run = steps["Run this shard"]
+    assert int(re.search(r"timeout-minutes: (\d+)", run).group(1)) < int(re.search(r"timeout-minutes: (\d+)", text).group(1)), "a part that hangs in the tests is stopped before the job's own limit"
