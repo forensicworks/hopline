@@ -13,7 +13,7 @@
  *   node tools/hopline-cli.js sources    workspace.json <txid> [--ref R] [--depth N] [--text|--csv]   where the money that went into one transaction came from: from the starting point, may include it, looked at, not looked at yet
  *   node tools/hopline-cli.js facts      workspace.json [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME] [--depth N]   the facts appendix: only what the data says, as JSON, as Markdown ending with its SHA-256, or one table as csv (timeline, movements, wallets, reconciliations)
  *   node tools/hopline-cli.js facts      --check appendix.md               whether the text of a facts appendix still has the hash it states (exit code 1 if not)
- *   node tools/hopline-cli.js prompt     workspace.json --task triage|narrative|explain|challenge|ask|next [--focus <ref>] [--question "..."] [--max-rows 60] [--actions] [--json]
+ *   node tools/hopline-cli.js prompt     workspace.json --task triage|narrative|explain|challenge|ask|next [--focus <ref>] [--question "..."] [--max-rows 60] [--actions] [--after earlier.json] [--json]
  *   node tools/hopline-cli.js check      workspace.json answer.txt         which ids an answer cites that are not in the evidence (exit code 1 if any)
  *   node tools/hopline-cli.js actions    workspace.json answer.txt         the actions in the answer's block, checked against the workspace and worded as the page words them (exit code 1 if there is no readable block)
  *
@@ -44,8 +44,9 @@ function usage() {
     '  focus      <workspace.json> <ref>                 one transaction id, address, peel chain name (P-65a1) or cluster name (C3)',
     '  facts      <workspace.json> [--md | --csv TABLE] [--since earlier.json] [--title T] [--by NAME] [--depth N]  the facts appendix: only what the data says, as JSON, Markdown with its SHA-256 or one table as csv (timeline, movements, wallets, reconciliations)',
     '  facts      --check <appendix.md>                  whether the text of a facts appendix still has the hash it states (exit code 1 if not)',
-    '  prompt     <workspace.json> --task T [--focus ref] [--question Q] [--max-rows N] [--actions] [--json]',
-    '                                                     the text to give an assistant (T: triage, narrative, explain, challenge, ask, next; ask needs --question; --actions lets the model propose actions)',
+    '  prompt     <workspace.json> --task T [--focus ref] [--question Q] [--max-rows N] [--actions] [--after earlier.json] [--json]',
+    '                                                     the text to give an assistant (T: triage, narrative, explain, challenge, ask, next; ask needs --question; --actions lets the model propose actions;',
+    '                                                     --after: a file {"rounds":[{"actions":[{"action","id","outcome",...}],"notOffered":[...]}]} of what became of the actions proposed before, for the next round)',
     '  actions    <workspace.json> <answer.txt>          the actions in the answer\'s block, checked against the workspace and worded as the page words them (exit code 1 if there is no readable block)',
     '  check      <workspace.json> <answer.txt>          the ids an answer cites, and which are not in the evidence (exit code 1 if any)',
     '  trace      <workspace.json> [--ref R]             how far the trail from the reference got: service hand-offs and where it is still open',
@@ -61,7 +62,7 @@ function usage() {
 }
 
 function parseArgs(argv) {
-  var out = { _: [], flags: {} }, valued = { '--kind': 1, '--chain': 1, '--task': 1, '--focus': 1, '--question': 1, '--max-rows': 1, '--known': 1, '--packs': 1, '--with': 1, '--generated': 1, '--ref': 1, '--from': 1, '--to': 1, '--since': 1, '--title': 1, '--by': 1, '--depth': 1 };
+  var out = { _: [], flags: {} }, valued = { '--kind': 1, '--chain': 1, '--task': 1, '--focus': 1, '--question': 1, '--max-rows': 1, '--known': 1, '--packs': 1, '--with': 1, '--generated': 1, '--ref': 1, '--from': 1, '--to': 1, '--since': 1, '--title': 1, '--by': 1, '--depth': 1, '--after': 1 };
   for (var i = 0; i < argv.length; i++) {
     var a = argv[i];
     if (a === '-' || a.slice(0, 2) !== '--') { out._.push(a); continue; }
@@ -294,7 +295,13 @@ function main(argv) {
     var rowsMax = args.flags['max-rows'] == null ? 60 : parseInt(args.flags['max-rows'], 10);
     if (!(rowsMax >= 1 && rowsMax <= 1000)) fail('--max-rows is a number from 1 to 1000.');
     var p;
-    try { p = AS.prompt(summaryOf(args, ctx), task, { maxRows: rowsMax, focus: focus, question: args.flags.question, actions: args.flags.actions === true }); } catch (e) { fail(e.message); }
+    var after = null;
+    if (args.flags.after) {
+      if (!(task === 'next' || args.flags.actions === true)) fail('--after goes with --actions (or --task next): what became of earlier actions only means something when the model may propose actions.');
+      try { after = JSON.parse(readText(args.flags.after, 'the earlier rounds')); } catch (e) { fail('The earlier rounds in "' + args.flags.after + '" are not valid JSON.'); }
+      if (!AS.earlierOf(after)) fail('"' + args.flags.after + '" holds no round with an action that can be read: it needs {"rounds":[{"actions":[{"action":"load","id":"<id>","outcome":"applied"}]}]}.');
+    }
+    try { p = AS.prompt(summaryOf(args, ctx), task, { maxRows: rowsMax, focus: focus, question: args.flags.question, actions: args.flags.actions === true, after: after }); } catch (e) { fail(e.message); }
     if (args.flags.json) print(args, { task: p.task, system: p.system, user: p.user, tokens: p.tokens, shown: p.shown });
     else process.stdout.write(p.text + '\n');
     return 0;

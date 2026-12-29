@@ -602,3 +602,22 @@ test('facts: the title and the name of who prepared it are cut at the lengths of
   const md = run(['facts', FILE, '--md', '--title', 'T'.repeat(130), '--by', 'B'.repeat(90)]).out;
   assert.ok(md.startsWith('# Facts appendix: ' + 'T'.repeat(120) + '\n') && md.includes('Prepared by ' + 'B'.repeat(80) + ' ·'));
 });
+
+
+test('prompt --after: what became of earlier actions goes into the prompt, only with actions on, and a file that holds nothing readable is refused', () => {
+  const FILE = path.join(dir, 'ws.json');
+  const earlier = path.join(dir, 'earlier.json');
+  fs.writeFileSync(earlier, JSON.stringify({ rounds: [{ actions: [{ action: 'load', id: tid(9), outcome: 'applied', requests: 3, verticesAdded: 7, why: 'SECRET REASON' }, { action: 'select', ids: [tid(10)], outcome: 'declined' }] }] }));
+  const r = run(['prompt', FILE, '--task', 'triage', '--actions', '--after', earlier]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /<<EARLIER \(JSON, written by Hopline\)/);
+  assert.ok(r.out.includes('"outcome":"applied"') && r.out.includes('"verticesAdded":7') && !r.out.includes('SECRET REASON'));
+  assert.ok(run(['prompt', FILE, '--task', 'next', '--after', earlier]).out.includes('<<EARLIER'), 'the next-steps task is the list itself');
+  assert.equal(run(['prompt', FILE, '--task', 'triage', '--after', earlier]).code, 2, 'without actions it means nothing');
+  const bad = path.join(dir, 'bad.json'), none = path.join(dir, 'none.json');
+  fs.writeFileSync(bad, '{not json'); fs.writeFileSync(none, JSON.stringify({ rounds: [{ actions: [{ action: 'ask_blockcypher', id: tid(1), outcome: 'applied' }] }] }));
+  assert.equal(run(['prompt', FILE, '--task', 'triage', '--actions', '--after', bad]).code, 2);
+  assert.equal(run(['prompt', FILE, '--task', 'triage', '--actions', '--after', none]).code, 2);
+  assert.equal(run(['prompt', FILE, '--task', 'triage', '--actions', '--after', path.join(dir, 'missing.json')]).code, 2);
+  assert.equal(run(['prompt', FILE, '--task', 'triage', '--actions', '--after']).code, 2, 'the option needs a file');
+});

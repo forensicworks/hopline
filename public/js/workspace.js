@@ -5105,7 +5105,7 @@
     return { endpoint: typeof a.endpoint === 'string' && a.endpoint ? a.endpoint.slice(0, 300) : DEFAULT_ENDPOINT,
              model: typeof a.model === 'string' ? a.model.replace(/[^\w.:\/@+\-]/g, '').slice(0, 100) : '', rows: num(a.rows, 5, 400, 60), actions: a.actions === true };
   }
-  var ai = { busy: null, focus: null, log: [], models: [] };                                         // busy: the controller of a question in flight; log: the questions asked since the page opened (memory only)
+  var ai = { busy: null, focus: null, log: [], models: [], run: null, last: null };                                         // busy: the controller of a question in flight; log: the questions asked since the page opened (memory only)
   function assistKnown(a) {
     var k = KNOWN[a]; if (!k) return null;
     var c = LB.claimsOf(k)[0] || {}, m = packMeta()[k.pack] || {};                          // the first claim, and what its list says about itself
@@ -5138,11 +5138,11 @@
                                                                             timing: HoplineTiming.build(state.graph, analysis(), { label: timingLabel, role: timingRole, trails: timingTrails() }) }); }
 
   /** The prompt for the chosen task, or null (with a message) when it cannot be made. */
-  function assistPrompt() {
+  function assistPrompt(next) {
     if (!state.graph.nodes.size) { toast('Nothing is loaded yet.', true); return null; }
-    var task = $('aiTask').value, focus = null, question = '', more = '';
+    var task = next ? next.task : $('aiTask').value, focus = null, question = '', more = '';          // the next batch asks what the first one asked, whatever the boxes say now
     if (task === 'ask') {
-      question = AS.cleanQuestion($('aiQuestion').value);
+      question = AS.cleanQuestion(next ? next.question : $('aiQuestion').value);
       if (!question) { toast('Type your question first.', true); $('aiQuestion').focus(); return null; }
       var chosen = Array.from(state.selected).map(plainId);                                  // the first few selected, then whatever the question names that is loaded
       focus = AS.focusMany(state.graph, analysis(), chosen.slice(0, ASK_SELECTED).concat(AS.questionRefs(question)), { known: assistKnown });
@@ -5155,7 +5155,7 @@
       if (!focus) { toast('Select a transaction or a wallet: that is what the assistant can be asked to explain.', true); return null; }
     }
     var p;
-    try { p = AS.prompt(assistSummary(), task, { maxRows: state.assist.rows, focus: focus, question: question, actions: state.assist.actions }); } catch (e) { toast(e.message, true); return null; }
+    try { p = AS.prompt(assistSummary(), task, { maxRows: state.assist.rows, focus: focus, question: question, actions: state.assist.actions, after: next ? next.run : null }); } catch (e) { toast(e.message, true); return null; }
     ai.focus = focus;
     $('aiSize').textContent = 'About ' + p.tokens.toLocaleString() + ' tokens: ' + plural(p.shown.patterns, 'pattern row') + ', ' + plural(p.shown.peelChains, 'peel chain') + ', ' + plural(p.shown.clusters, 'cluster') + ', ' + plural(p.shown.wallets, 'noted wallet')
       + (p.shown.focus != null ? ', ' + plural(p.shown.focus, 'item') + ' described in full' : '') + (p.shown.timing != null ? ', ' + plural(p.shown.timing, 'timing row') + ' (first-seen times, pairs, habits)' : '') + '.' + more
@@ -5193,18 +5193,19 @@
     return e && e.message ? e.message : 'The question failed.';
   }
 
-  function aiAsk() {
+  function aiAsk(e) {
     if (ai.busy) { ai.busy.abort(); return; }                                              // while a question is out the button says Cancel
+    var next = e && e.run ? e : null;                                                      // asked for the next batch: { task, question, run } (a click passes its event instead)
     var ep = AS.localEndpoint(state.assist.endpoint);
     if (!ep.ok) { toast(ep.error, true); return; }
     if (!state.assist.model) { toast('Name the model to ask (for example llama3.1).', true); return; }
-    var p = assistPrompt(); if (!p) return;
+    var p = assistPrompt(next); if (!p) return;
     var refs = focusRefs(ai.focus);
     var req; try { req = AS.chatRequest({ base: state.assist.endpoint, model: state.assist.model, system: p.system, user: p.user }); } catch (e) { toast(e.message, true); return; }
     var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 10 * 60 * 1000), model = state.assist.model;
     req.init.signal = ctl.signal; ai.busy = ctl; syncAssistUi();
     aiNoteSet('Asking ' + model + '… (about ' + p.tokens.toLocaleString() + ' tokens; a local model can take a few minutes)');
-    log('Asked the local model ' + model + ' (' + p.task + ', about ' + p.tokens + ' tokens). It stayed on this computer.');
+    log('Asked the local model ' + model + ' (' + p.task + ', about ' + p.tokens + ' tokens' + (next ? ', round ' + (next.run.rounds.length + 1) + ' with what became of the earlier actions' : '') + '). It stayed on this computer.');
     fetch(req.url, req.init).then(function (r) {
       return r.text().then(function (body) {
         if (!r.ok) throw new Error('The model server answered ' + r.status + ': ' + AS.plainText(body, 200));
@@ -5212,7 +5213,9 @@
       });
     }).then(function (a) {
       $('aiText').value = a.cut ? a.text + '\n\n[Cut off: the model stopped before it finished.]' : a.text;                  // the marker travels with the text if it is copied
+      ai.appliedFor = null;                                                                   // a new answer is a new checklist, even when its words are the same as the last one's
       ai.answerBy = model;                                                                    // the model that wrote what is in the box: a note it suggests carries its name
+      if (next) ai.run = next.run; else { ai.run = null; ai.last = { task: p.task, question: p.question }; }          // a new question starts again; the next batch carries on (and only now, once it was answered)
       aiNoteSet('Written by ' + model + ' at ' + new Date().toISOString().slice(11, 16) + ' UTC. It is a draft by a model, not evidence.' + (a.cut ? ' ' + AS.CUT_OFF : ''), a.cut);
       aiCheckNow(); aiRemember(p, model, $('aiText').value, refs);
     }, function (e) {
@@ -5444,16 +5447,22 @@
     if (aiIsApplied(e)) return Promise.resolve(true);
     if (state.busy) { toast('Busy: wait for the current action or cancel it.', true); return Promise.resolve(false); }
     log('Assistant suggested: ' + e.a.text + ' (you applied it).');
+    var g0 = state.graph, v0 = g0.nodes.size, q0 = state.client ? state.client.total.network : 0;          // what it cost, measured by the code: the model is told this, not guessed
     return aiRunAction(e.a).then(function (ok) {
-      if (ok) { ai.applied.add(e.a.n); aiActionsNow(); return true; }
+      if (ok) {
+        ai.applied.add(e.a.n); ai.declined.delete(e.a.n); ai.failed.delete(e.a.n);
+        ai.effect.set(e.a.n, { requests: state.client ? Math.max(0, state.client.total.network - q0) : 0, added: state.graph === g0 ? Math.max(0, state.graph.nodes.size - v0) : 0 });
+        aiActionsNow(); return true;
+      }
+      ai.failed.add(e.a.n);
       log('Assistant suggested: ' + e.a.text + ' (it could not run).', true);          // the row stays, with its reason in the message above and a note here, so it can be pressed again
-      if (e.row) { var old = e.row.querySelector('[data-failed]'); if (old) old.remove(); e.row.appendChild(el('p', { 'class': 'hint bad', 'data-failed': '1', text: 'It could not run: the message above says why. The row stays, so you can press it again.' })); }
+      aiActionsNow();                                                                  // drawn again: the row says so, and the list can now offer to tell the model
       return false;
     });
   }
   /** Every row not yet applied, one after the other; it stops at the first that cannot run. */
   function aiApplyAll() {
-    var todo = ai.acts.filter(function (e) { return !aiIsApplied(e); }), done = 0;
+    var todo = ai.acts.filter(function (e) { return !aiIsApplied(e) && !ai.declined.has(e.a.n); }), done = 0;          // what you declined is left alone
     (function next(i) {
       if (i >= todo.length) return;                                                          // each load said what it did, with its own Undo; a last message here would hide that
       aiApplyRow(todo[i]).then(function (ok) {
@@ -5473,6 +5482,32 @@
                                                               el('button', { type: 'button', 'data-drop': '1', text: 'Discard', onclick: function () { dropSuggestion(n.id); } })]));
     } else row.appendChild(el('div', { 'class': 'hint', 'data-state': n && n.note && n.note.indexOf(a.proposed) >= 0 ? 'kept' : 'dropped', text: n && n.note && n.note.indexOf(a.proposed) >= 0 ? 'Kept as your note, with the mark of the model beside it.' : 'No longer a suggestion: it was discarded or replaced.' }));
   }
+  /** Done: a selection or a ring once it was pressed, the others as the row shows them (a load or a follow once it ran, a comparison while it is in the list, a hide while the vertices are hidden). */
+  function aiDone(e) { return e.a.action === 'select' || e.a.action === 'ring' ? ai.applied.has(e.a.n) : aiIsApplied(e); }
+  /**
+   * The checklist as one closed round: each row with what became of it, and what Hopline left out. Only Hopline's own words and what the code measured go into it (the requests a row asked and the vertices it
+   * added): never the model's reasons, and the model's own quoted words are cut out of the reasons Hopline gave for leaving a proposal out.
+   */
+  function aiRoundNow() {
+    var res = ai.res || { dropped: [] };
+    return {
+      actions: ai.acts.map(function (e) {
+        var a = e.a, o = { action: a.action }, fx = ai.effect.get(a.n);
+        if (a.ids) o.ids = a.ids; if (a.groups) o.groups = a.groups; if (a.id) o.id = a.id; if (a.direction) o.direction = a.direction; if (a.hops) o.hops = a.hops;
+        o.outcome = aiDone(e) ? 'applied' : ai.declined.has(a.n) ? 'declined' : ai.failed.has(a.n) ? 'could not run' : 'not applied';
+        if (o.outcome === 'applied' && fx) { o.requests = fx.requests; o.verticesAdded = fx.added; }
+        return o;
+      }),
+      notOffered: res.dropped.map(function (d) { return d.reason.replace(/"[^"]*"/g, '"…"'); })
+    };
+  }
+  /** Ask the same question again, telling the model what became of its earlier actions. The round is only added to the run once the model has answered. */
+  function aiNextBatch() {
+    if (ai.busy) { toast('A question is already out: wait for it, or cancel it.', true); return; }
+    var q = ai.run ? { task: ai.run.task, question: ai.run.question } : ai.last;
+    if (!q) { toast('Ask the model a question first: the next batch continues one.', true); return; }
+    aiAsk({ task: q.task, question: q.question, run: { task: q.task, question: q.question, rounds: (ai.run ? ai.run.rounds : []).concat([aiRoundNow()]) } });
+  }
   function aiActionRow(e) {
     var a = e.a, done = aiIsApplied(e), row = el('div', { 'class': 'actrow', 'data-n': String(a.n) });
     row.appendChild(el('div', { 'class': 'acttext', text: a.text + (a.idsLeftOut ? ' — ' + (a.idsLeftOut === 1 ? '1 id was' : a.idsLeftOut + ' ids were') + ' left out (not loaded, or not in the workspace)' : '') }));
@@ -5481,7 +5516,13 @@
     if (a.action === 'follow' && a.hops > 1) row.appendChild(el('div', { 'class': 'hint', 'data-deep': '1', text: 'Asks ' + (state.client ? hostOf(state.client.base) : 'the data source') + ' at each of up to ' + a.hops + ' steps, the same walk as Follow further: it stops at ' + plural(state.auto.maxReq, 'request') + ' (the limit set there) and, as set there, at a named wallet or a mix; Undo load takes it back. It can switch the Focus view off so the whole path shows.' }));
     else if (a.action === 'load' || a.action === 'follow') row.appendChild(el('div', { 'class': 'hint', text: 'Asks ' + (state.client ? hostOf(state.client.base) : 'the data source') + ', like any load; it counts against the request limit and Undo load takes it back.' }));
     if (a.action === 'hide') row.appendChild(el('div', { 'class': 'hint', 'data-hide': '1', text: 'Hidden vertices are not drawn and are not in a report; they stay loaded and nothing is deleted. Undo (Ctrl+Z, or the arrow in the selection bar) brings them back.' }));
-    row.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', text: done ? 'Applied' : 'Apply', disabled: done ? 'disabled' : null, onclick: function () { aiApplyRow(e); } })]));
+    var no = !done && ai.declined.has(a.n), btns = [el('button', { type: 'button', text: done ? 'Applied' : 'Apply', disabled: done ? 'disabled' : null, onclick: function () { aiApplyRow(e); } })];
+    if (!done) btns.push(el('button', { type: 'button', 'data-decline': '1', 'aria-pressed': String(no), text: no ? 'Declined' : 'Decline',
+      title: no ? 'Press to take the decline back' : 'You do not want this one. The model is told so if you ask for the next batch, so it does not propose it again.',
+      onclick: function () { if (ai.declined.has(a.n)) ai.declined.delete(a.n); else ai.declined.add(a.n); aiActionsNow(); } }));
+    row.appendChild(el('div', { 'class': 'insp-actions' }, btns));
+    if (!done && ai.failed.has(a.n)) row.appendChild(el('p', { 'class': 'hint bad', 'data-failed': '1', text: 'It could not run: the message above says why. The row stays, so you can press it again.' }));
+    if (no) row.appendChild(el('div', { 'class': 'hint', 'data-declined': '1', text: 'You declined this. If you ask for the next batch, the model is told, and it does not run.' }));
     if (a.action === 'suggest') aiSuggestRow(row, a, done);
     if (a.action === 'compare' && done) { var c = aiCompareOf(a); if (c) row.appendChild(cmpCard(c, cmpResult(c))); }
     e.row = row;
@@ -5495,16 +5536,16 @@
     var box = $('aiActionsBox'), text = $('aiText').value;
     box.textContent = ''; ai.acts = [];
     if (!state.assist.actions || !text.trim()) { box.hidden = true; return; }
-    if (ai.appliedFor !== text) { ai.appliedFor = text; ai.applied = new Set(); fresh = true; }
+    if (ai.appliedFor !== text) { ai.appliedFor = text; ai.applied = new Set(); ai.declined = new Set(); ai.failed = new Set(); ai.effect = new Map(); fresh = true; }
     if (fresh || !ai.res) ai.res = AS.validateActions(AS.parseActions(text), aiActionsCtx());
     var res = ai.res;
     box.hidden = false;
     if (!res.found) { box.appendChild(el('p', { 'class': 'hint', text: 'No block of actions in this answer.' })); return; }
-    box.appendChild(el('span', { 'class': 'lbl', text: 'Proposed actions' + (res.actions.length ? ' (' + res.actions.length + ')' : '') }));
+    box.appendChild(el('span', { 'class': 'lbl', text: 'Proposed actions' + (res.actions.length ? ' (' + res.actions.length + ')' : '') + (ai.run ? ' · round ' + (ai.run.rounds.length + 1) : '') }));
     box.appendChild(el('p', { 'class': 'hint', text: 'The model only proposes. Nothing runs until you press Apply. Each line is written by Hopline from the action; the reason is the model\'s own words, not evidence.' }));
     if (res.error) box.appendChild(el('p', { 'class': 'hint bad', text: res.error }));
     res.actions.forEach(function (a) { ai.acts.push({ a: a }); });
-    var pending = ai.acts.filter(function (e) { return !aiIsApplied(e); }), asks = pending.filter(function (e) { return e.a.action === 'load' || e.a.action === 'follow'; }).length;
+    var pending = ai.acts.filter(function (e) { return !aiIsApplied(e) && !ai.declined.has(e.a.n); }), asks = pending.filter(function (e) { return e.a.action === 'load' || e.a.action === 'follow'; }).length;
     var deep = pending.filter(function (e) { return e.a.action === 'follow' && e.a.hops > 1; }).length;
     if (pending.length > 1) {
       box.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', 'data-all': '1', text: 'Apply all ' + pending.length, title: 'Run the rows one after the other; it stops at the first that cannot run', onclick: aiApplyAll })]));
@@ -5512,6 +5553,13 @@
                                                               : 'None of them asks the network.' }));
     }
     ai.acts.forEach(function (e) { box.appendChild(aiActionRow(e)); });
+    if (!res.actions.length && !res.dropped.length && !res.error) box.appendChild(el('p', { 'class': 'hint', 'data-none': '1', text: 'The model proposed no actions.' + (ai.run ? ' That ends the run: it found nothing more worth doing.' : '') }));
+    var handled = ai.acts.filter(function (e) { return aiDone(e) || ai.declined.has(e.a.n) || ai.failed.has(e.a.n); }), nApplied = handled.filter(aiDone).length;
+    var nNo = handled.filter(function (e) { return !aiDone(e) && ai.declined.has(e.a.n); }).length, nFailed = handled.length - nApplied - nNo;
+    if (ai.last && handled.length) {                                                   // something was applied, declined or tried: the model can be told what came of it
+      box.appendChild(el('div', { 'class': 'insp-actions' }, [el('button', { type: 'button', 'data-next': '1', text: 'Ask for the next batch', title: 'Asks the same question again, tells the model what became of these actions and what each cost, and shows the canvas as it is now.', onclick: aiNextBatch })]));
+      box.appendChild(el('p', { 'class': 'hint', 'data-next-note': '1', text: 'Round ' + ((ai.run ? ai.run.rounds.length : 0) + 2) + ': the model is told what became of the ' + plural(ai.acts.length, 'action') + ' (' + [nApplied + ' applied', nNo + ' declined', nFailed ? nFailed + ' could not run' : '', (ai.acts.length - handled.length) + ' left'].filter(Boolean).join(', ') + '), with the requests and vertices each applied one cost, and gets the canvas as it is now. Only Hopline\'s own words and the numbers it measured go with it, never the model\'s reasons. It stays on this computer.' }));
+    }
     if (res.dropped.length) {
       box.appendChild(el('p', { 'class': 'hint', text: plural(res.dropped.length, 'proposal') + ' left out:' }));
       res.dropped.slice(0, 8).forEach(function (d) { box.appendChild(el('p', { 'class': 'hint', 'data-dropped': String(d.n), text: '#' + d.n + ': ' + d.reason })); });
@@ -5552,7 +5600,7 @@
   }
   function aiRestore(i) {
     var e = ai.log[i]; if (!e) return;
-    $('aiTask').value = 'ask'; $('aiQuestion').value = e.q; $('aiText').value = e.a; ai.answerBy = e.who;
+    $('aiTask').value = 'ask'; $('aiQuestion').value = e.q; $('aiText').value = e.a; ai.answerBy = e.who; ai.run = null; ai.last = { task: 'ask', question: AS.cleanQuestion(e.q) };
     ai.focus = AS.focusMany(state.graph, analysis(), e.refs, { known: assistKnown });
     syncAssistUi(); drawSuggestions();
     aiNoteSet('Brought back: written by ' + e.who + ' at ' + e.at + ' UTC. It is a draft by a model, not evidence.');
