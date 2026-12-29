@@ -2,7 +2,8 @@
 #
 # The page is opened from a folder (file://) and the data source is answered from the fixtures in test/fixtures, so the tests need no network and
 # no secret. The whole suite takes more than an hour on one machine, so tools/e2e_shards.py splits the test files into SHARDS parts of about the
-# same size and each part runs on its own machine (a part takes four to eight minutes; sixteen parts were tried and the run finished no sooner, so twelve stay).
+# same size and each part runs on its own machine (a part takes four to nine minutes; sixteen parts were tried: the run took 9 min 16 s, against 8.5 and 10 min for twelve, a
+# difference smaller than the spread from one run to the next, so twelve stay).
 #
 # What took the time in a run that was slow was not the tests: one part spent 31 minutes in "Install the test tools and Firefox" while a package mirror
 # stalled, and the others had finished in nine. So each install step is bounded and tried again (see the loops below), and a part that hangs in the
