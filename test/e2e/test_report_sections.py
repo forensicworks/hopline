@@ -182,3 +182,20 @@ def test_a_wallet_hidden_outside_the_trace_is_not_named_by_the_focus_in_the_embe
     assert addr("x2") not in html, "not in the readable part and not in the data embedded in it"
     assert "hidden" not in view and "focus" not in view
     assert view["layout"] == "flow", "the rest of the view is kept"
+
+
+def test_a_look_up_shows_in_the_report_once_the_show_buttons_put_it_on_the_canvas(tpage, mock, tmp_path):
+    scene(tpage, mock)
+    name_the_service(tpage)
+    tpage.click("#inspBody [data-sources-lookup]")
+    tpage.wait_for_function("(id) => { const x = window.__hopline.state.graph.nodes.get(id); return !!(x && x.loaded); }", arg="tx:" + tid(82), timeout=15000)
+    idle(tpage); settle(tpage)
+    before = plain(make_report(tpage, tmp_path, "before.html").read_text(encoding="utf-8"))
+    assert "2 inputs (0.00068500 BTC) of this transaction are not in this report, so nothing is said of where they came from" in before, "loaded by the look-up but not drawn: the report holds what is on screen"
+    assert "Looked at, none found" not in before and "<tr><td>From the starting point</td><td class=\"num\">2</td>" not in before
+    for key in ("trail", "looked"):
+        tpage.locator("#inspBody [data-sources-show=" + key + "]").click(); settle(tpage)
+    after = plain(make_report(tpage, tmp_path, "after.html").read_text(encoding="utf-8"))
+    assert "<tr><td>From the starting point</td><td class=\"num\">2</td><td class=\"num\">0.00058500 BTC</td>" in after
+    assert "<tr><td>Looked at, none found</td><td class=\"num\">1</td><td class=\"num\">0.00040000 BTC</td>" in after
+    assert "<tr><td>Not looked at yet</td>" not in after and "are not in this report, so nothing is said" not in after
