@@ -255,6 +255,7 @@ p.rel { margin-top: 0; }
 .idrow { display: flex; align-items: flex-start; gap: 6px; }
 .idrow .mono { flex: 1; min-width: 0; }
 .rowcopy { display: flex; align-items: center; gap: 4px; }
+.rowcopy > .rowshow { flex: none; padding: 3px 8px; font-size: 12px; }
 .rowcopy > :first-child { flex: 1; min-width: 0; }
 .steprowwrap { display: flex; align-items: center; gap: 4px; }
 .steprowwrap > .steprow { flex: 1; min-width: 0; }

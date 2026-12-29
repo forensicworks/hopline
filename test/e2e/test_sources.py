@@ -172,3 +172,110 @@ def test_the_table_is_copied_and_the_csv_is_downloaded_with_a_row_per_input(tpag
     assert lines[0].startswith("transaction,input,status,amount_sat,") and len(lines) == 5, lines
     assert [l.split(",")[2] for l in lines[1:4]] == ["open", "trail", "open"], "the biggest coin first"
     assert "sources" in d.value.suggested_filename
+
+
+def shown(page):
+    return page.evaluate("() => [...window.__hopline.state.trace.shown]")
+
+
+def undo(page):
+    page.click("#traceUndo"); settle(page)
+
+
+def test_show_puts_the_wallets_of_a_group_on_the_canvas_with_what_was_looked_up_in_one_undoable_step(tpage, mock):
+    scene(tpage, mock)
+    base = shown(tpage)
+    assert "addr:" + addr("x1") not in base and "addr:" + addr("x2") not in base
+    assert tpage.locator("#inspBody [data-sources-show=trail]").count() == 0, "a's wallet and the transaction that made its coin are on the canvas already: nothing to show"
+    # before the look-up: the wallets of the two open inputs, and no transactions (the transactions that made them are not loaded)
+    tpage.locator("#inspBody [data-sources-show=open]").click(); settle(tpage)
+    assert "Put 2 wallets of the inputs on the canvas" in toast_text(tpage), toast_text(tpage)
+    assert sorted(set(shown(tpage)) - set(base)) == sorted(["addr:" + addr("x1"), "addr:" + addr("x2")])
+    assert tpage.locator("#inspBody [data-sources-show=open]").count() == 0, "nothing is left to show for that group"
+    tpage.click("#toast button:has-text('Undo')"); idle(tpage); settle(tpage)
+    assert sorted(shown(tpage)) == sorted(base), "one step, and the Undo of the message takes all of it back"
+    assert tpage.locator("#inspBody [data-sources-show=open]").count() == 1, "the button is there again"
+    # after the look-up: each wallet comes with the transaction that made its coin
+    tpage.click("#inspBody [data-sources-lookup]")
+    tpage.wait_for_function("() => /From the starting point: 2 inputs/.test(document.getElementById('toast').textContent)", timeout=15000); idle(tpage); settle(tpage)
+    assert "tx:" + tid(81) not in shown(tpage) and "tx:" + tid(82) not in shown(tpage), "loaded, not drawn"
+    tpage.locator("#inspBody [data-sources-show=trail]").click(); settle(tpage)
+    assert "Put 1 wallet and 1 transaction of the inputs on the canvas" in toast_text(tpage), toast_text(tpage)
+    assert {"addr:" + addr("x1"), "tx:" + tid(81)} <= set(shown(tpage)) and "tx:" + tid(82) not in shown(tpage)
+    tpage.locator("#inspBody [data-sources-show=looked]").click(); settle(tpage)
+    assert {"addr:" + addr("x2"), "tx:" + tid(82)} <= set(shown(tpage))
+    assert tpage.locator("#inspBody [data-sources-show]").count() == 0, "everything of the three groups is on the canvas"
+    tpage.locator("#inspBody [data-sources-group=looked]").click(); settle(tpage)
+    assert selected(tpage) == ["addr:" + addr("x2")], "the row selects what Show drew"
+    undo(tpage)
+    assert "addr:" + addr("x2") not in shown(tpage) and "tx:" + tid(82) not in shown(tpage) and "addr:" + addr("x1") in shown(tpage), "the last Show only"
+
+
+def many(tpage, mock):
+    """A sweep of 23 inputs: a's coin, which the ledger followed, and 22 coins of wallets f00 to f21 (1,000 to 1,021 sat) whose transactions are not loaded."""
+    tx(mock, 1, [IN(90, 0, "victim", 70000)], [OUT("ref", 60000), OUT("victim", 9800)], spent={0: 2})
+    tx(mock, 2, [IN(1, 0, "ref", 60000)], [OUT("a", 59000)], spent={0: 5})
+    ins = [IN(2, 0, "a", 59000)] + [IN(100 + i, 0, "f%02d" % i, 1000 + i) for i in range(22)]
+    tx(mock, 5, ins, [OUT("exch", 59000 + sum(1000 + i for i in range(22)) - 150)])
+    for n in (1, 2, 5):
+        fix_fee(mock, n)
+    open_query(tpage, tid(1)); settle(tpage)
+    for ex in ("tx:" + tid(1), "addr:" + addr("ref"), "addr:" + addr("a")):
+        tpage.evaluate("(id) => window.__hopline.traceExpand(id, 'next')", ex); idle(tpage); settle(tpage)
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["addr:" + addr("ref")]); settle(tpage)
+    tpage.click("#inspBody .relbtn[data-use-ref]"); settle(tpage)
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["tx:" + tid(5)]); settle(tpage)
+
+
+def test_show_takes_twenty_inputs_at_a_time_the_biggest_first(tpage, mock):
+    many(tpage, mock)
+    b = tpage.locator("#inspBody [data-sources-show=open]")
+    assert b.inner_text() == "Show 20 of 22"
+    b.click(); settle(tpage)
+    on = [x for x in shown(tpage) if x.startswith("addr:bc1qf")]
+    assert len(on) == 20, on
+    assert sorted(on) == sorted("addr:" + addr("f%02d" % i) for i in range(2, 22)), "the 20 biggest coins; f00 and f01 are the two smallest"
+    assert "2 more inputs left: press Show again." in toast_text(tpage)
+    assert b.inner_text() == "Show"
+    b.click(); settle(tpage)
+    assert len([x for x in shown(tpage) if x.startswith("addr:bc1qf")]) == 22
+    assert tpage.locator("#inspBody [data-sources-show]").count() == 0
+
+
+def test_outside_the_trace_there_is_no_show_button_because_everything_loaded_is_drawn(tpage, mock):
+    scene(tpage, mock)
+    assert tpage.locator("#inspBody [data-sources-show]").count() >= 1
+    tpage.click("#sideTab"); tpage.click("#layoutSeg [data-layout=flow]"); settle(tpage)
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["tx:" + tid(5)]); settle(tpage)
+    assert section(tpage).count() == 1 and tpage.locator("#inspBody [data-sources-show]").count() == 0
+
+
+def test_show_takes_wallets_out_of_a_group_they_were_folded_into_and_undo_folds_them_back(tpage, mock):
+    many(tpage, mock)
+    ids = ["addr:" + addr("f%02d" % i) for i in range(22)]
+    gid = tpage.evaluate("(a) => window.__hopline.traceMakeGroup(a[0], 'prev', a[1], { kind: 'picked' })", ["tx:" + tid(5), ids]); settle(tpage)
+    assert gid, "the 22 wallets are folded into one vertex"
+    tpage.evaluate("(ids) => window.__hopline.setSel(ids)", ["tx:" + tid(5)]); settle(tpage)
+    members = lambda: tpage.evaluate("() => [...window.__hopline.state.trace.groups.values()].map(g => g.members.length)")
+    assert members() == [22]
+    tpage.locator("#inspBody [data-sources-show=open]").click(); settle(tpage)
+    assert members() == [2], "twenty of them left the group when they were drawn"
+    tpage.locator("#inspBody [data-sources-show=open]").click(); settle(tpage)
+    assert members() == [], "the last two left it, and a group of nobody is gone"
+    undo(tpage)
+    assert members() == [2] and len([x for x in shown(tpage) if x.startswith("addr:bc1qf")]) == 20
+    undo(tpage)
+    assert members() == [22] and not [x for x in shown(tpage) if x.startswith("addr:bc1qf")], "folded back as it was"
+
+
+def test_show_after_a_look_up_adds_the_transactions_to_wallets_that_are_drawn_already(tpage, mock):
+    scene(tpage, mock)
+    tpage.locator("#inspBody [data-sources-show=open]").click(); settle(tpage)
+    assert "addr:" + addr("x1") in shown(tpage) and "tx:" + tid(81) not in shown(tpage)
+    tpage.click("#inspBody [data-sources-lookup]")
+    tpage.wait_for_function("() => /From the starting point: 2 inputs/.test(document.getElementById('toast').textContent)", timeout=15000); idle(tpage); settle(tpage)
+    b = tpage.locator("#inspBody [data-sources-show=trail]")
+    assert b.count() == 1, "x1's wallet is drawn, the transaction 81 that made its coin is loaded and not drawn"
+    b.click(); settle(tpage)
+    assert "Put 1 transaction of the inputs on the canvas" in toast_text(tpage), toast_text(tpage)
+    assert "tx:" + tid(81) in shown(tpage)

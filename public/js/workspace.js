@@ -6178,6 +6178,36 @@
       });
     }, { maxRequests: state.auto.maxReq, note: function () { return said; } }).then(function (r) { updateFindings(); showInspector(); return r; });
   }
+  var SRC_SHOW_MAX = 20;                                                                    // inputs put on the canvas by one press of Show
+  /** The inputs of one group that are not all on the canvas yet: the wallet is not drawn, or the transaction that made its coin is loaded and not drawn. The rows come sorted, the biggest coin first. */
+  function sourcesToShow(r, key) {
+    var T = state.trace, g = state.graph;
+    return r.inputs.filter(function (x) {
+      if (x.status !== key || !g.nodes.has(x.id)) return false;
+      var f = g.nodes.get(ID.tx(x.prev.txid));
+      return !T.shown.has(x.id) || !!(f && f.loaded === true && !T.shown.has(f.id));
+    });
+  }
+  /**
+   * Put one group's input wallets on the canvas, each with the transaction that made its coin where that one is loaded (what a look-up loaded but did not draw): one step in the
+   * Trace, the biggest coins first, SRC_SHOW_MAX at a time; Undo takes it back. A report holds what is on screen, so this is what makes a look-up show in one.
+   */
+  function sourcesShow(n, key) {
+    var r = traceOn() && state.trace.shown.has(n.id) ? sourcesOf(n.txid) : null;
+    if (!r) { toast('Show is for the Trace layout, from a transaction that is on the canvas.', true); return false; }
+    var todo = sourcesToShow(r, key), take = todo.slice(0, SRC_SHOW_MAX), revealed = [], g = state.graph;
+    if (!take.length) { toast('Those are all on the canvas already.'); return false; }
+    unfoldLog = [];
+    tracePut(n.id, take.map(function (x) { return x.id; }), 'prev', revealed);
+    take.forEach(function (x) { var f = g.nodes.get(ID.tx(x.prev.txid)); if (f && f.loaded === true) tracePut(x.id, [f.id], 'prev', revealed); });
+    revealed.unfolded = unfoldLog; unfoldLog = null;
+    if (!revealed.length) { toast('Those are all on the canvas already.'); return false; }
+    traceRecord({ type: 'reveal', ids: revealed.slice(), unfolded: revealed.unfolded });
+    var w = revealed.filter(function (id) { return /^addr:/.test(id); }).length, t = revealed.length - w;
+    traceChanged(revealed, false);
+    toast('Put ' + [w ? plural(w, 'wallet') : '', t ? plural(t, 'transaction') : ''].filter(Boolean).join(' and ') + ' of the inputs on the canvas, the biggest coins first.' + (todo.length > take.length ? ' ' + plural(todo.length - take.length, 'more input') + ' left: press Show again.' : ''), false, { text: 'Undo', fn: traceUndo });
+    return true;
+  }
   function sourcesSection(n) {
     var starts = routeStarts(), r = starts.length === 1 && starts[0] === n.id ? null : sourcesOf(n.txid);       // measured from the transaction itself it would say nothing; null too for one that is not loaded or is a coinbase
     if (!r || !r.shown) return null;
@@ -6191,7 +6221,10 @@
       var dot = el('span', { text: '● ' }); dot.style.color = color;
       var b = el('button', { type: 'button', 'class': 'linkrow', 'data-sources-group': key, title: tip + ' Select these ' + plural(ids.length, 'wallet') + '.', onclick: function () { selectIds(ids, 'input wallets (' + label.toLowerCase() + ')'); } },
         [el('span', { text: '' }, [dot, label + ' · ' + plural(g.count, 'input') + ' · ' + (amountText || btc(g.sats))])]);
-      list.appendChild(b);
+      var todo = traceOn() ? sourcesToShow(r, key) : [], line = el('div', { 'class': 'rowcopy' }, [b]);          // outside the Trace everything loaded is drawn already
+      if (todo.length) line.appendChild(el('button', { type: 'button', 'class': 'rowshow', 'data-sources-show': key, text: todo.length > SRC_SHOW_MAX ? 'Show ' + SRC_SHOW_MAX + ' of ' + todo.length : 'Show',
+        title: 'Put the wallets of ' + (todo.length > SRC_SHOW_MAX ? 'the ' + SRC_SHOW_MAX + ' biggest of these ' + todo.length + ' inputs' : todo.length === 1 ? 'this input' : 'these ' + todo.length + ' inputs') + ' on the canvas, each with the transaction that made its coin where that is loaded. One step: Undo (Ctrl+Z) takes it back.', onclick: function () { sourcesShow(n, key); } }));
+      list.appendChild(line);
     }
     group('trail', 'From the starting point', '#3ddc97', 'The ledger followed all of each of these coins from the starting point.');
     group('mixed', 'May include it', '#f2c94c', 'Its money was mixed with others\' on the way, or lies behind a spend that gave no range: part of the coin can be the starting point\'s.',
