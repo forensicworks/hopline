@@ -151,7 +151,7 @@ def test_a_load_of_something_already_loaded_is_one_select_row_with_a_note_and_ap
     assert row_texts(tpage) == ["Select 2 vertices (2 transactions)", "Load transaction c9c9c9\u2026c9c9c9"], "the two loads of loaded transactions are one select row, the real load stays"
     assert "The model asked to load these 2, but they are already loaded, so this selects them." in rows(tpage).nth(0).locator("[data-note]").inner_text()
     assert tpage.locator("#aiActionsBox [data-dropped]").count() == 0, "nothing is dropped"
-    rows(tpage).nth(0).locator("button").click(); settle(tpage)
+    rows(tpage).nth(0).locator("button").first.click(); settle(tpage)
     assert sorted(tpage.evaluate("() => Array.from(" + STATE + ".selected)")) == sorted(["tx:" + tid(1), "tx:" + tid(4)])
 
 
@@ -173,10 +173,10 @@ def test_a_block_that_is_not_json_says_so_and_reads_nothing(tpage, mock):
 def test_apply_selects_and_compares_and_the_comparison_shows_in_the_row_and_in_the_findings(tpage, mock):
     scene(tpage, mock); turn_on(tpage)
     ask(tpage, reply([{"action": "select", "ids": [tid(1), tid(4)], "why": "the pair"}, {"action": "compare", "groups": [addr("aa"), addr("bb")], "why": "close in time"}]))
-    rows(tpage).nth(0).locator("button").click(); settle(tpage)
+    rows(tpage).nth(0).locator("button").first.click(); settle(tpage)
     assert sorted(tpage.evaluate("() => Array.from(" + STATE + ".selected)")) == sorted(["tx:" + tid(1), "tx:" + tid(4)])
     assert "Assistant suggested: Select 2 vertices" in activity(tpage)
-    rows(tpage).nth(1).locator("button").click(); settle(tpage)
+    rows(tpage).nth(1).locator("button").first.click(); settle(tpage)
     assert rows(tpage).nth(1).locator("button").first.inner_text() == "Applied" and rows(tpage).nth(1).locator("button").first.is_disabled()
     assert rows(tpage).nth(1).locator(".cmpcard").count() == 1, "the card is right there, under the row"
     tpage.evaluate("() => { document.getElementById('anSection').open = true; }")
@@ -186,11 +186,11 @@ def test_apply_selects_and_compares_and_the_comparison_shows_in_the_row_and_in_t
 def test_apply_rings_the_vertices_and_says_how_many_are_on_screen_and_the_row_stays_pressable(tpage, mock):
     scene(tpage, mock); turn_on(tpage)
     ask(tpage, reply([{"action": "ring", "ids": [tid(1), tid(4)], "why": "the pair"}]))
-    rows(tpage).nth(0).locator("button").click(); settle(tpage)
+    rows(tpage).nth(0).locator("button").first.click(); settle(tpage)
     assert "ringed on the canvas for a few seconds" in tpage.inner_text("#toast")
     ringed = tpage.evaluate("() => { const p = window.__hopline.renderer.preview; return p ? Array.from(p.ids).sort() : null; }")
     assert ringed == sorted(["tx:" + tid(1), "tx:" + tid(4)]), "the two vertices carry the ring on the canvas"
-    assert rows(tpage).nth(0).locator("button").inner_text() == "Apply", "a ring can be pressed again"
+    assert rows(tpage).nth(0).locator("button").first.inner_text() == "Apply", "a ring can be pressed again"
     assert "Assistant suggested: Ring 2 vertices" in activity(tpage)
 
 
@@ -208,10 +208,10 @@ def test_apply_loads_through_the_data_source_and_undo_load_takes_it_back(tpage, 
     assert "Asks " in rows(tpage).nth(0).inner_text() and "Undo load takes it back" in rows(tpage).nth(0).inner_text()
     before = tpage.evaluate(STATE + ".graph.nodes.size")
     assert tpage.evaluate("(id) => !" + STATE + ".graph.nodes.get(id) || !" + STATE + ".graph.nodes.get(id).loaded", "tx:" + tid(201))
-    rows(tpage).nth(0).locator("button").click(); settle(tpage)
+    rows(tpage).nth(0).locator("button").first.click(); settle(tpage)
     assert tpage.evaluate("(id) => !!" + STATE + ".graph.nodes.get(id) && " + STATE + ".graph.nodes.get(id).loaded === true", "tx:" + tid(201)), "it was loaded"
     assert "Assistant suggested: Load transaction" in activity(tpage)
-    assert rows(tpage).nth(0).locator("button").inner_text() == "Applied"
+    assert rows(tpage).nth(0).locator("button").first.inner_text() == "Applied"
     tpage.click("#btnUndoLoad"); settle(tpage)
     assert tpage.evaluate(STATE + ".graph.nodes.size") == before
     assert tpage.evaluate("(id) => !" + STATE + ".graph.nodes.get(id) || !" + STATE + ".graph.nodes.get(id).loaded", "tx:" + tid(201)), "and Undo load took it back"
@@ -236,9 +236,9 @@ def test_a_row_that_cannot_run_says_so_and_stays(tpage, mock):
     scene(tpage, mock); turn_on(tpage)
     ask(tpage, reply([{"action": "select", "ids": [tid(1)], "why": "x"}]))
     tpage.evaluate("(id) => { " + STATE + ".graph.nodes.delete(id); }", "tx:" + tid(1))        # the vertex is gone after the answer was read
-    rows(tpage).nth(0).locator("button").click(); settle(tpage)
+    rows(tpage).nth(0).locator("button").first.click(); settle(tpage)
     assert "not on the canvas any more" in tpage.inner_text("#toast")
-    assert rows(tpage).count() == 1 and rows(tpage).nth(0).locator("button").inner_text() == "Apply"
+    assert rows(tpage).count() == 1 and rows(tpage).nth(0).locator("button").first.inner_text() == "Apply"
     assert "It could not run" in rows(tpage).nth(0).locator("[data-failed]").inner_text(), "the row says it did not run, and stays"
     assert "it could not run" in activity(tpage)
 

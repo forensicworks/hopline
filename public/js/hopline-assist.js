@@ -646,12 +646,14 @@
     var ev = compact(sum, opts);
     if (opts.focus && !(Array.isArray(opts.focus) && !opts.focus.length)) ev.focus = opts.focus;
     var withActions = task === 'next' || opts.actions === true;                          // the next-steps task is the list itself; other tasks carry it only when the setting is on
-    var user = TASK_TEXT[task] + (withActions ? '\n\n' + ACTIONS_TEXT : '') + (question ? '\n\n<<QUESTION\n' + question + '\nQUESTION>>' : '') + '\n\n<<EVIDENCE (JSON)\n' + JSON.stringify(ev) + '\nEVIDENCE>>';
+    var earlier = withActions ? earlierOf(opts.after) : null;                              // what became of the actions proposed before, only when the model may propose actions
+    var user = TASK_TEXT[task] + (withActions ? '\n\n' + ACTIONS_TEXT : '') + (question ? '\n\n<<QUESTION\n' + question + '\nQUESTION>>' : '')
+      + (earlier ? '\n\n' + EARLIER_TEXT + '\n<<EARLIER (JSON, written by Hopline)\n' + JSON.stringify(earlier) + '\nEARLIER>>' : '') + '\n\n<<EVIDENCE (JSON)\n' + JSON.stringify(ev) + '\nEVIDENCE>>';
     var text = SYSTEM + '\n\n' + user;
     var shown = { patterns: ev.patterns.length, peelChains: ev.peelChains.length, clusters: ev.clusters.length, likelyChange: ev.likelyChange.length, wallets: ev.wallets.length };
     if (ev.timing) shown.timing = ev.timing.habits.groups.length + ev.timing.pairs.rows.length + (ev.timing.firstSeen ? ev.timing.firstSeen.rows.length : 0);
     if (task === 'ask') shown.focus = !ev.focus ? 0 : Array.isArray(ev.focus) ? ev.focus.length : 1;
-    return { system: SYSTEM, user: user, text: text, task: task, question: question, actions: withActions, tokens: Math.ceil(text.length / 3.2), shown: shown };
+    return { system: SYSTEM, user: user, text: text, task: task, question: question, actions: withActions, earlier: earlier, tokens: Math.ceil(text.length / 3.2), shown: shown };
   }
 
   // ---- actions the model may propose: read strictly, checked against the workspace, and worded by Hopline ----------------------------------
@@ -891,11 +893,67 @@
     var c = d && d.choices && d.choices[0], r = c && typeof c.finish_reason === 'string' ? c.finish_reason : null;
     return { reason: r, truncated: r === 'length' || r === 'max_tokens' };
   }
+  // ---- what became of the actions proposed before: the person asks again and the model is told (the first step of bounded runs, docs/assistant-bounded-runs.md) ----
+  // The block is made by Hopline from what the person did and from numbers the code measured: never from the model's own reasons, and never from text found in a label, a note or a chain message.
+  var OUTCOMES = ['applied', 'declined', 'could not run', 'not applied'], EARLIER_ROUNDS = 3;
+  var EARLIER_TEXT = 'EARLIER: the actions proposed earlier in this session and what became of each, written by Hopline from what the investigator did and from numbers it measured, never from text in the evidence. '
+    + 'An action is "applied" (with the requests it asked of the data source and the vertices it added), "declined" by the investigator, "could not run", or "not applied" (still on the list). "notOffered" lists proposals Hopline left out because an id was not in the workspace. '
+    + 'The EVIDENCE below is the canvas as it is now. Do not propose again what was applied or declined. Propose only what the evidence and these results justify, and {"actions":[]} when nothing more is worth doing.';
+  function cleanId(id) { id = normId(id); return wellFormed(id) ? id : null; }
+  function countOf(n) { return typeof n === 'number' && isFinite(n) && n >= 0 && n === Math.floor(n) && n <= 1000000 ? n : undefined; }
+  /**
+   * The rounds of an earlier run, cleaned for the prompt: after = { rounds: [{ actions: [{ action, id | ids | groups, direction, hops, outcome, requests, verticesAdded }], notOffered: [text] }] }.
+   * Anything that is not of that shape is dropped (the object may come from a file): an unknown action or outcome, an id that is not a transaction id or an address, a count that is not a whole number.
+   * The last three rounds are written out and older ones are counted. Returns null when nothing is left.
+   */
+  function earlierOf(after) {
+    if (!after || typeof after !== 'object' || !Array.isArray(after.rounds)) return null;
+    var rounds = [];
+    after.rounds.forEach(function (r) {
+      if (!r || typeof r !== 'object' || !Array.isArray(r.actions)) return;
+      var acts = [];
+      r.actions.slice(0, MAX_ACTIONS).forEach(function (x) {
+        if (!x || typeof x !== 'object' || ACTION_NAMES.indexOf(x.action) < 0 || OUTCOMES.indexOf(x.outcome) < 0) return;
+        var a = { action: x.action, outcome: x.outcome }, ids;
+        if (x.action === 'select' || x.action === 'ring' || x.action === 'hide') {
+          ids = Array.isArray(x.ids) ? x.ids.slice(0, MAX_IDS).map(cleanId).filter(Boolean) : [];
+          if (!ids.length) return;
+          a.ids = ids;
+        } else if (x.action === 'compare') {
+          ids = Array.isArray(x.groups) && x.groups.length === 2 ? x.groups.map(cleanId) : [];
+          if (ids.length !== 2 || !ids[0] || !ids[1]) return;
+          a.groups = ids;
+        } else {
+          a.id = cleanId(x.id);
+          if (!a.id) return;
+          if (x.action === 'follow') {
+            if (x.direction !== 'forward' && x.direction !== 'backward') return;
+            a.direction = x.direction;
+            if (typeof x.hops === 'number' && x.hops >= 2 && x.hops <= MAX_HOPS && x.hops === Math.floor(x.hops)) a.hops = x.hops;
+          }
+        }
+        if (x.outcome === 'applied') { var q = countOf(x.requests), v = countOf(x.verticesAdded); if (q !== undefined) a.requests = q; if (v !== undefined) a.verticesAdded = v; }
+        acts.push(a);
+      });
+      var left = Array.isArray(r.notOffered) ? r.notOffered.slice(0, MAX_ACTIONS).filter(function (s) { return typeof s === 'string'; }).map(function (s) { return plainText(s, 200); }).filter(Boolean) : [];
+      if (acts.length || left.length) { var o = { actions: acts }; if (left.length) o.notOffered = left; rounds.push(o); }
+    });
+    if (!rounds.length) return null;
+    var cut = Math.max(0, rounds.length - EARLIER_ROUNDS), out = { rounds: rounds.slice(cut).map(function (r, i) { return Object.assign({ round: cut + i + 1 }, r); }) };
+    if (cut) {
+      var tally = { rounds: cut, applied: 0, declined: 0, couldNotRun: 0, notApplied: 0 };
+      rounds.slice(0, cut).forEach(function (r) { r.actions.forEach(function (a) { tally[a.outcome === 'applied' ? 'applied' : a.outcome === 'declined' ? 'declined' : a.outcome === 'could not run' ? 'couldNotRun' : 'notApplied']++; }); });
+      out.olderRounds = tally;
+    }
+    return out;
+  }
+
   /** What the page says when a reply was cut off. */
   var CUT_OFF = 'The model ran out of room and stopped before it finished, so its answer ends mid-way. Raise the context window or the answer limit in the server (in Ollama, num_ctx), or lower the pattern rows, and ask again.';
 
   return { FORMAT: FORMAT, VERSION: VERSION, TASKS: Object.keys(TASKS), summary: summary, focus: focus, prompt: prompt, idSets: idSets, checkCitations: checkCitations,
            parseActions: parseActions, validateActions: validateActions, actionText: actionText, ACTION_NAMES: ACTION_NAMES, MAX_ACTIONS: MAX_ACTIONS, MAX_WHY: MAX_WHY, MAX_NOTE: MAX_NOTE, MAX_HOPS: MAX_HOPS, ACTIONS_TEXT: ACTIONS_TEXT,
            cleanQuestion: cleanQuestion, questionRefs: questionRefs, focusMany: focusMany, MAX_QUESTION: MAX_QUESTION, FOCUS_MAX: FOCUS_MAX,
-           localEndpoint: localEndpoint, chatRequest: chatRequest, parseChat: parseChat, chatFinish: chatFinish, CUT_OFF: CUT_OFF, plainText: plainText };
+           localEndpoint: localEndpoint, chatRequest: chatRequest, parseChat: parseChat, chatFinish: chatFinish, CUT_OFF: CUT_OFF, plainText: plainText,
+           earlierOf: earlierOf, OUTCOMES: OUTCOMES, EARLIER_ROUNDS: EARLIER_ROUNDS };
 }));

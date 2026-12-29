@@ -1,6 +1,6 @@
 # Plan: bounded assistant runs (step 4)
 
-Status: **a design note to choose from. Nothing is built.** It continues `docs/assistant-actions.md` (step 3, built and live), whose last section only says that step 4 exists. The decisions that are yours are in the table near the end, each with the default I would pick.
+Status: **a design note to choose from. Slice 4a (the button you press yourself) is built (2026-12-29); slices 4b and 4c and the decisions below are not.** It continues `docs/assistant-actions.md` (step 3, built and live), whose last section only says that step 4 exists. The decisions that are yours are in the table near the end, each with the default I would pick.
 
 ## What changes, and what does not
 
@@ -78,6 +78,8 @@ Other risks and what answers them: a model that wanders away from the question (
 ## Build it in three slices
 
 1. **Tell the model what happened (4a).** The run block, the Decline button, and a button **Ask for the next batch** that you press yourself. No loop, no budget beyond today's limits. You are the loop. This answers the real question, whether the model does better when it is told the results, and it has no autonomy to get wrong. I would build it first and look at it before going on. The command-line tool gets `--after FILE` (the ledger of an earlier round) and `tools/compare-models.js` can score a scripted second round, so this can be judged on real models without clicking through a page.
+
+   **Built, with these choices:** the block is called `EARLIER` and sits between the question and the evidence; the last three rounds are written out and older ones are only counted (`olderRounds`); the number of the round counts only rounds the model answered (a failed ask does not use one); a fresh question, or bringing an earlier answer back, starts a new run; applying a row takes back a decline, and *Apply all* leaves declined rows alone; a row that could not run is told as that and can be pressed again; an empty list from the model ends the run (the page says so and offers no button). The text of the block is Hopline's own sentences, the action names and ids, and the two numbers it measured (requests asked, vertices added); the model's reasons and any quoted text in the reasons Hopline gave for leaving a proposal out are never in it. **Not built in 4a:** the scripted second round in `tools/compare-models.js`, any budget or stop, the run record and the snapshot.
 2. **The run (4b).** Rounds, the budgets, the stops, the banner and Stop run, the snapshot and *Back to before the run*. The setting *Let the model continue in rounds* is off by default and appears only while *Let the model propose actions* is on.
 3. **The record (4c).** The run record in the file, the line in the report, the wording in the wiki, and the facts appendix carrying the run record as one more table.
 
