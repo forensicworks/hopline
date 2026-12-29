@@ -262,6 +262,44 @@ test('build: the money ledger stops at a spend that either the report\'s own ana
   assert.deepEqual([stopped(swept).stopped.count, stopped(swept).stopped.sweeps], [1, 1], 'and a sweep is counted as one');
 });
 
+// ---- a wallet that is not on screen is not named by where the trace started ---------------------------------------------------------------------------------------
+// the trace the page makes (HoplineRoute.trace with `has`, then the name of the reference and the starting points): the hand-offs and open ends are already cut, these are not
+const pageTrace = () => ({ reference: w('ref'), referenceName: 'Ransom wallet', starts: [w('ref'), w('vic')], handoffs: [{ txid: tid(3), id: w('exch'), dir: 'deposit', service: 'Exchange', amount: 29000, depth: 3, from: w('ref'), address: adr('exch') },
+                                                                                                                       { txid: tid(2), id: w('b'), dir: 'withdrawal', service: 'Other', amount: 100, depth: 1, from: w('vic'), address: adr('b') }],
+                           openEnds: { next: { count: 0, sats: 0, unchecked: 0, notLoaded: 0, named: [], rows: [] }, prev: { count: 0, sats: 0, unchecked: 0, notLoaded: 0, named: [], rows: [] } } });
+
+test('traceOnScreen: the reference, its name, the starting points and the starting point of each hand-off are only those on screen', () => {
+  const on = new Set([w('vic'), w('exch'), w('b')]), has = (id) => on.has(id), given = pageTrace(), before = JSON.stringify(given);
+  const t = RM.traceOnScreen(given, has);
+  assert.deepEqual([t.reference, t.referenceName, t.starts], [null, '', [w('vic')]]);
+  assert.deepEqual(t.handoffs.map((r) => [r.txid, r.from]), [[tid(3), null], [tid(2), w('vic')]], 'the rows stay, the starting point that is not shown is not named');
+  assert.equal(JSON.stringify(given), before, 'the trace given is not changed');
+  assert.ok(!JSON.stringify(t).includes(adr('ref')) && !JSON.stringify(t).includes('Ransom wallet'));
+  const all = RM.traceOnScreen(pageTrace(), () => true);
+  assert.deepEqual(all, pageTrace(), 'with everything on screen nothing is cut');
+  assert.equal(RM.traceOnScreen(null, has), null);
+  assert.deepEqual(RM.traceOnScreen({ handoffs: [null, { txid: 'x' }] }, has), { handoffs: [null, { txid: 'x' }] }, 'a trace without a reference, starting points or sources of its rows is left as it is');
+});
+
+test('build: a reference or starting point that is hidden is named nowhere in the trace, its data, the report or the appendix', async () => {
+  const g = scene(); g.nodes.get(w('ref')).label = 'Ransom wallet';
+  const env = (visible) => envOf(g, { visible, route: { starts: () => [w('ref'), w('vic')], traceData: pageTrace } });
+  let made = RM.build(env(() => allOf(g)), {});
+  assert.deepEqual([made.model.trace.reference, made.model.trace.referenceName, made.model.trace.starts], [w('ref'), 'Ransom wallet', [w('ref'), w('vic')]], 'control: on screen it is named');
+  made = RM.build(env(() => without(g, [w('ref')])), {});
+  assert.deepEqual([made.model.trace.reference, made.model.trace.referenceName, made.model.trace.starts], [null, '', [w('vic')]]);
+  assert.equal(made.base.evidence.trace, made.model.trace, 'the data embedded in the report is the same cut');
+  const html = (await RP.build(made.model)).html, md = FC.markdown(FC.build(made.model));
+  [JSON.stringify(made.base), html, md].forEach((text) => { assert.ok(!text.includes(adr('ref')), 'the address is nowhere'); assert.ok(!text.includes('Ransom wallet'), 'nor the name'); });
+  assert.ok(html.includes('The reference is not on screen, so it is not named here.'));
+});
+
+test('build: the rest of the trace is as before when the starting point is hidden', () => {
+  const g = scene(), hand = (made) => made.model.trace.handoffs.map((r) => [r.txid, r.service]);
+  const on = RM.build(envOf(g, { route: { starts: () => [w('ref')], traceData: pageTrace } }), {}), off = RM.build(envOf(g, { visible: () => without(g, [w('ref')]), route: { starts: () => [w('ref')], traceData: pageTrace } }), {});
+  assert.deepEqual(hand(off), hand(on));
+});
+
 test('build: the groups of the trace are the ones the page made, and only then are they in the evidence', () => {
   const g = scene(), groups = [{ id: 'g1', text: 'Group', members: [] }];
   let made = RM.build(envOf(g, { groups: () => groups }), {});

@@ -14,8 +14,8 @@ import pytest
 
 from chains import addr, tid
 from helpers import settle, toast_text
-from test_report import open_menu
-from test_report_sections import look_up_and_draw, name_the_service
+from test_report import make_report, open_menu
+from test_report_sections import compare_with, earlier_file, look_up_and_draw, name_the_service
 from test_sources import scene
 from test_update_from_chain import export_json
 
@@ -118,6 +118,27 @@ def test_a_hidden_wallet_a_note_and_a_relay_peer_are_in_none_of_the_files(tpage,
     rec = rows_of(make_csv(tpage, tmp_path, "reconciliations"))
     t82 = next(r for r in rec if r["subject"] == tid(82))
     assert t82["result"] == "adds up" and "only 1 of 1 inputs and 0 of 1 outputs are in this file" in t82["note"], "the hidden output is counted, never named"
+
+
+@pytest.mark.parametrize("who", ["victim", "ref", "a", "b", "x1", "x2", "exch", "y"])
+def test_a_wallet_that_was_hidden_is_named_in_no_file_made_from_the_page(tpage, mock, tmp_path, who):
+    """Whichever wallet of the scene is hidden (the reference, the service, a funder, the victim), neither the report, the data embedded in it, nor any part of the facts appendix names it."""
+    scene(tpage, mock); name_the_service(tpage)
+    earlier = earlier_file(tpage, tmp_path)
+    look_up_and_draw(tpage); compare_with(tpage, earlier)
+    vid = "addr:" + addr(who)
+    assert tpage.evaluate("(id) => window.__hopline.renderer.data.visible.nodes.has(id)", vid), "control: it is on screen before it is hidden"
+    tpage.evaluate("(id) => window.__hopline.hideIds([id])", vid); settle(tpage)
+    assert not tpage.evaluate("(id) => window.__hopline.renderer.data.visible.nodes.has(id)", vid)
+    html = make_report(tpage, tmp_path).read_text(encoding="utf-8")
+    md = make_md(tpage, tmp_path)
+    files = {"report": html, "facts.md": md}
+    for t in ("timeline", "movements", "wallets", "reconciliations"):
+        files["facts-" + t] = make_csv(tpage, tmp_path, t).decode("utf-8")
+    for name, text in files.items():
+        assert addr(who) not in text, "%s names the hidden wallet %s" % (name, who)
+    if who == "exch":
+        assert all("Hub Exchange" not in text for text in files.values()), "nor by the name it was given"
 
 
 def test_nothing_on_screen_gives_a_message_and_no_file(tpage, mock, tmp_path):

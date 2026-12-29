@@ -152,6 +152,23 @@ def test_a_hidden_wallet_is_not_named_by_the_trace_the_reference_or_the_view_emb
     assert "hidden" not in view
 
 
+def test_a_hidden_reference_and_starting_point_are_named_nowhere_in_the_report_or_its_data(tpage, mock, tmp_path):
+    """The trace section says where the trail started. A wallet that was hidden is not named there, nor in the data embedded in the report, nor in the appendix made from the same model."""
+    prepared(tpage, mock, tmp_path)
+    ref = "addr:" + addr("ref")
+    html = make_report(tpage, tmp_path).read_text(encoding="utf-8")
+    assert "Reference: <b>" in plain(html) and addr("ref") in html, "control: while it is on screen the reference is named"
+    tpage.evaluate("(id) => window.__hopline.hideIds([id])", ref); settle(tpage)
+    html = make_report(tpage, tmp_path, "hidden.html").read_text(encoding="utf-8")
+    assert addr("ref") not in html, "neither in the readable part nor in the embedded data"
+    ev = evidence(html)
+    assert addr("ref") not in json.dumps(ev) and all(n.get("address") != addr("ref") for n in ev["nodes"])
+    assert "How far the trace got" in plain(html), "the rest of the trace section is kept"
+    r = verify(tmp_path / "hidden.html")
+    assert r.returncode == 0 and "OK:" in r.stdout, r.stdout + r.stderr
+
+
+
 def test_a_wallet_hidden_outside_the_trace_is_not_named_by_the_focus_in_the_embedded_view(tpage, mock, tmp_path):
     prepared(tpage, mock, tmp_path)
     tpage.click("#sideTab")
