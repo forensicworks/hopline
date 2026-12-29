@@ -76,6 +76,20 @@
     return out;
   }
 
+  /**
+   * The trace as the report may say it: HoplineRoute.trace with `has` already keeps only the hand-offs and open ends on screen, but the trace also names where it started (the reference, the starting
+   * points) and, for each hand-off, which starting point it came from. A wallet that is not on screen (one you hid, one the filters left out) is not named by any of them: the reference and its name
+   * become null and empty, the starting points listed are those on screen, and a hand-off keeps its row and loses the `from` that names the starting point. A copy; the trace given is not changed.
+   */
+  function traceOnScreen(trace, has) {
+    if (!trace) return trace;
+    var out = Object.assign({}, trace);
+    if (out.reference != null && !has(out.reference)) { out.reference = null; out.referenceName = ''; }
+    if (Array.isArray(out.starts)) out.starts = out.starts.filter(has);
+    if (Array.isArray(out.handoffs)) out.handoffs = out.handoffs.map(function (r) { return r && r.from != null && !has(r.from) ? Object.assign({}, r, { from: null }) : r; });
+    return out;
+  }
+
   /** What the workspace holds that the report (what is on screen) leaves out: { total, left, transactions, wallets, other }, counted over the vertices of the whole graph. */
   function leftOut(graph, base) {
     var inReport = new Set(base.nodes.map(function (n) { return n.id; })), r = { total: graph.nodes.size, left: 0, transactions: 0, wallets: 0, other: 0 };
@@ -237,7 +251,8 @@
     if (base.view) base.view = RP.viewFor(base.view, new Set(base.nodes.map(function (n) { return n.id; })));       // and nothing that is not in the report is named by it (the trace's provenance, the reference, the focus, groups); what you hid is not listed
     // the report describes what is on screen: a chain or cluster is cut to the vertices that are shown, so nothing hidden leaks in through them
     var found = RP.analysisFor(an, function (id) { return vis.nodes.has(id); }), atx = found.tx, chains = found.chains, clusters = found.clusters;
-    var trace = route.traceData(function (id) { return vis.nodes.has(id); }), rf = route.lit();                      // how far the trace got, cut to what is on screen like the rest
+    var shown = function (id) { return vis.nodes.has(id); };
+    var trace = traceOnScreen(route.traceData(shown), shown), rf = route.lit();                      // how far the trace got, cut to what is on screen like the rest (and no wallet that is not on screen is named by where it started)
     if (trace && rf && rf.route.vertices.every(function (id) { return vis.nodes.has(id); })) {
       trace.route = { fromName: route.name(rf.route.from), toName: route.name(rf.route.to), viaHub: rf.route.viaHub.map(route.name),
                       steps: rf.route.steps.map(function (st) { return { txid: st.txid, time: st.time, nIn: st.nIn, nOut: st.nOut, coinOut: st.coinOut, merges: st.merges, loaded: st.loaded }; }) };
@@ -271,6 +286,6 @@
     return { model: model, base: base, loadedTx: loadedTx };
   }
 
-  return { build: build, mixedTx: mixedTx, sweepTx: sweepTx, partiesOf: partiesOf, lookups: lookups, leftOut: leftOut, money: money, trailItems: trailItems, zone: zone, patterns: patterns, losses: losses,
+  return { build: build, traceOnScreen: traceOnScreen, mixedTx: mixedTx, sweepTx: sweepTx, partiesOf: partiesOf, lookups: lookups, leftOut: leftOut, money: money, trailItems: trailItems, zone: zone, patterns: patterns, losses: losses,
            periodRows: periodRows, depositsOf: depositsOf, periodBtc: periodBtc, periods: periods, comparisons: comparisons };
 }));

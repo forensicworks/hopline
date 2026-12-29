@@ -196,6 +196,17 @@ function traceModel() {
   };
 }
 
+test('report: a trace whose reference is not on screen says so and names nothing in its place', () => {
+  const t = traceModel(); t.reference = null; t.referenceName = ''; t.route = undefined;
+  const model = modelOf(sample(), { trace: t }), html = RP.render(model, RP.evidenceText(model.evidence), 'a'.repeat(64));
+  assert.ok(html.includes('<h2>How far the trace got</h2>') && html.includes('so a missing row only means none was found there. The reference is not on screen, so it is not named here.</p>'));
+  const readable = html.replace(/<script type="application\/json"[\s\S]*$/, '');
+  assert.ok(!readable.includes('Reference:') && !readable.includes('null') && !readable.includes('addr:me'), 'not the word null either');
+  assert.ok(html.includes('<h3>Service hand-offs (2)</h3>'), 'the rest of the section is kept');
+  const on = modelOf(sample(), { trace: traceModel() });
+  assert.ok(RP.render(on, RP.evidenceText(on.evidence), 'a'.repeat(64)).includes('Reference: <b>Me &lt;script&gt;'), 'while it is on screen it is named');
+});
+
 test('report: how far the trace got has the route, the hand-offs and the open ends, and every name from outside is escaped', () => {
   const model = modelOf(sample(), { trace: traceModel() }), html = RP.render(model, RP.evidenceText(model.evidence), 'a'.repeat(64));
   assert.ok(html.includes('<h2>How far the trace got</h2>'));

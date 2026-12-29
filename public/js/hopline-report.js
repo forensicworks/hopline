@@ -494,7 +494,7 @@
 
     if (model.trace) {                                                         // how far the trace got: the lit route, the hand-offs to services, where the trail is still open
       var tr = model.trace, plainId = function (id) { return String(id).replace(/^(addr|tx):/, ''); };
-      h.push('<h2>How far the trace got</h2><p class="hint">Money is followed coin by coin: each step is the transaction that spent the coin before it, never a match of addresses. Only what is on screen and was loaded is covered, so a missing row only means none was found there. Reference: <b>' + esc(tr.referenceName || plainId(tr.reference)) + '</b> <code>' + esc(plainId(tr.reference)) + '</code>.</p>');
+      h.push('<h2>How far the trace got</h2><p class="hint">Money is followed coin by coin: each step is the transaction that spent the coin before it, never a match of addresses. Only what is on screen and was loaded is covered, so a missing row only means none was found there. ' + (tr.reference ? 'Reference: <b>' + esc(tr.referenceName || plainId(tr.reference)) + '</b> <code>' + esc(plainId(tr.reference)) + '</code>.' : 'The reference is not on screen, so it is not named here.') + '</p>');
       if (tr.route) {
         var rt = tr.route;
         h.push('<h3>Route: ' + esc(rt.fromName) + ' to ' + esc(rt.toName) + ' (' + plural(rt.steps.length, 'transaction') + ')</h3>'
