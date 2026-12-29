@@ -29,7 +29,7 @@ var fs = require('fs'), path = require('path');
 var JS = path.join(__dirname, '..', 'public', 'js');
 var IO = require(path.join(JS, 'hopline-io.js')), AN = require(path.join(JS, 'hopline-analysis.js')), DT = require(path.join(JS, 'hopline-detections.js')), AS = require(path.join(JS, 'hopline-assist.js'));
 var LB = require(path.join(JS, 'hopline-labels.js')), PK = require(path.join(JS, 'hopline-packs.js')), RT = require(path.join(JS, 'hopline-route.js')), TM = require(path.join(JS, 'hopline-timing.js'));
-var FC = require(path.join(JS, 'hopline-facts.js')), nodeCrypto = require('crypto');
+var FC = require(path.join(JS, 'hopline-facts.js')), RM = require(path.join(JS, 'hopline-report-model.js')), nodeCrypto = require('crypto');
 var MD = require(path.join(JS, 'hopline-model.js')), TG = require(path.join(JS, 'hopline-tags.js')), WN = require(path.join(JS, 'hopline-whatsnew.js')), XT = require(path.join(JS, 'hopline-external.js')), MN = require(path.join(JS, 'hopline-money.js')), SR = require(path.join(JS, 'hopline-sources.js'));
 
 function fail(msg, code) { process.stderr.write('hopline: ' + msg + '\n'); process.exit(code || 2); }
@@ -213,7 +213,7 @@ function sha256Hex(text) { return Promise.resolve(nodeCrypto.createHash('sha256'
 function factsModel(args, ctx) {
   var g = ctx.graph, json = JSON.parse(IO.toJson(g, {})), t = trailOf(args, ctx, false), starts = t.starts || [];
   var money = null, losses = null, sources = null, whatsNew = null, trace = null;
-  var mixed = function (txid) { var r = ctx.an && ctx.an.tx ? ctx.an.tx.get(MD.ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin' || f.sweep === true; })); };
+  var mixed = RM.mixedTx(ctx.an);                                                  // the page's own test: a CoinJoin or a sweep carries no bracket
   var ledger = null;
   if (starts.length) {
     ledger = MN.where(g, starts, { stop: t.name, through: true, mix: mixed });
@@ -223,9 +223,7 @@ function factsModel(args, ctx) {
                 named: place(ledger.named), mixed: { count: ledger.mixed.count, sats: ledger.mixed.sats, foreign: ledger.mixed.foreign }, gap: place(ledger.gap), sum: ledger.sum, off: ledger.off, closes: ledger.closes, truncated: ledger.truncated };
     }
   }
-  var victims = [], threats = [];
-  g.nodes.forEach(function (n) { if (n.type !== 'addr') return; if (n.tag === 'VICTIM') victims.push(n.id); else if (n.tag === 'THREAT') threats.push(n.id); });
-  starts.forEach(function (id) { if (/^addr:/.test(id) && threats.indexOf(id) < 0 && victims.indexOf(id) < 0) threats.push(id); });
+  var parties = RM.partiesOf(g.nodes, starts), victims = parties.victims, threats = parties.threats;                  // the page's own split into the two sides of a loss
   if (victims.length && threats.length) {
     var lr = require(path.join(JS, 'hopline-losses.js')).find(g, ctx.an, { victims: victims, threats: threats });
     if (lr.paid.length || lr.returned.length) losses = { paid: lr.paid, returned: lr.returned, paidCount: lr.paid.length, totalPaid: lr.totalPaid, totalReturned: lr.totalReturned, net: lr.net, mixed: lr.mixed };
@@ -368,7 +366,7 @@ function main(argv) {
     if (!stx || stx.type !== 'tx') fail('"' + args._[2] + '" is not a transaction in the workspace.');
     var st = trailOf(args, ctx, false);
     if (!st.starts || !st.starts.length) fail('There is no starting point: name one with --ref (a wallet address or a transaction id). A workspace saved from a trace has its starting point.');
-    var mixed = function (txid) { var r = ctx.an && ctx.an.tx ? ctx.an.tx.get(MD.ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin' || f.sweep === true; })); };
+    var mixed = RM.mixedTx(ctx.an);
     var led = MN.where(ctx.graph, st.starts, { stop: st.name, through: true, mix: mixed });
     var res = SR.of(ctx.graph, stx.txid, { share: led.shareOf, name: function (id) { return st.name(id) || ''; }, depth: depthFlag(args) });
     if (!res) fail('The transaction ' + stx.txid + ' is not loaded in the workspace (or it is a coinbase): there are no inputs to sort.');

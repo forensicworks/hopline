@@ -9,6 +9,7 @@
   var M = HoplineModel, S = HoplineStyle, F = HoplineFilter, L = HoplineLayout, A = HoplineApi, IO = HoplineIO, R = HoplineRender, NV = HoplineNav, AD = HoplineAddress, PR = HoplinePrice, ST = HoplineSteps, TG = HoplineTags, XT = HoplineExternal, TR = HoplineTrace, GR = HoplineGroup, AN = HoplineAnalysis, LB = HoplineLabels, OF = HoplineOfac, PK = HoplinePacks, FD = HoplineFind, DT = HoplineDetections, RT = HoplineRoute, AS = HoplineAssist, RP = HoplineReport, FC = HoplineFacts, WN = HoplineWhatsNew, balanceOf = M.balanceOf;
   var ID = M.ID, SH = HoplineShare, MF = HoplineManifest, TXT = HoplineText;
   var HB = HoplineHabitBase;                                                                 // how common a habit is on the chain: a sample of public blocks
+  var RM = HoplineReportModel;                                                               // what the report and the facts appendix are made of (public/js/hopline-report-model.js)
   var PD = HoplinePeriods;                                                                   // the periods the analyst marked on the time line
   var KNOWN_BASE = window.HOPLINE_KNOWN || {};
   var KNOWN = Object.assign({}, KNOWN_BASE);              // the built-in list plus the label packs that are switched on, rebuilt in place by rebuildKnown()
@@ -5662,11 +5663,8 @@
   }
   /** For the money ledger: whether a transaction looks like a CoinJoin (several owners' coins mixed on purpose) or a service sweeping its deposit addresses (everyone's coins into one), so that no bracket is carried through it. */
   /** `an` is one analysis, or a list of them: the report asks the one of its own on-screen graph (where a big transaction can be only partly drawn, and then says nothing) and the full one. */
-  function coinjoinTx(an) {
-    var list = Array.isArray(an) ? an : [an];
-    return function (txid) { return list.some(function (x) { var r = x && x.tx ? x.tx.get(ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.kind === 'coinjoin' || f.sweep === true; })); }); };
-  }
-  function flaggedSweep(an, txid) { return (Array.isArray(an) ? an : [an]).some(function (x) { var r = x && x.tx ? x.tx.get(ID.tx(txid)) : null; return !!(r && Array.isArray(r.flags) && r.flags.some(function (f) { return f.sweep === true; })); }); }
+  function coinjoinTx(an) { return RM.mixedTx(an); }
+  function flaggedSweep(an, txid) { return RM.sweepTx(an, txid); }
   function isSweepTx(txid) { return flaggedSweep(analysis(), txid); }
   function stoppedWords(count, sweeps) { return RP.stoppedWords(count, sweeps); }
   /** Where the money that reached the reference (the starting points of the trace, a THREAT wallet, the one chosen) is now (HoplineMoney.where), or null without a reference or without any money. Kept until the graph, the reference or the stop rule changes. */
@@ -5818,16 +5816,6 @@
       el('button', { type: 'button', id: 'btnLossCopy', text: 'Copy CSV', title: 'Copy the table, with a TOTAL row, as CSV', onclick: function () { copy(lossCsv(r), 'the payments as CSV'); } }),
       el('button', { type: 'button', id: 'btnLossSave', text: 'Save CSV', title: 'Save the table, with a TOTAL row, as a CSV file', onclick: function () { download('hopline-payments-' + stamp() + '.csv', lossCsv(r), 'text/csv;charset=utf-8'); } })]));
   }
-  /** The loss table for the report, as plain data (what is on screen): the numbers, and each payment with its value then. */
-  function reportLosses(r) {
-    function row(p) { var f = lossFiat(p.amount, p.time); return { time: p.time, txid: p.txid, to: p.to, amount: p.amount, roles: p.roles, height: p.height, fiat: f ? f.text : '' }; }
-    var on = fiatOn(), cur = state.fiat.currency;
-    function total(list) { var v = 0, any = false; list.forEach(function (p) { var f = p.time == null ? null : fiatOf(p.amount, p.time); if (f && f.value != null) { v += f.value; any = true; } }); return any ? v : null; }
-    var at = on ? total(r.paid) : null, back = on ? total(r.returned) : null, today = on ? lossFiat(r.net, null) : null;
-    return { paid: r.paid.slice(0, 500).map(row), returned: r.returned.slice(0, 200).map(row), paidCount: r.paid.length, totalPaid: r.totalPaid, totalReturned: r.totalReturned, net: r.net, mixed: r.mixed,
-             recipients: r.recipients.slice(0, 10).map(function (x) { return { address: x.address, paid: x.paid, count: x.count }; }), first: r.first, last: r.last,
-             fiat: on && at != null ? { currency: cur, paid: PR.format(at, cur), returned: back != null ? PR.format(back, cur) : '', net: PR.format(at - (back || 0), cur), today: today ? today.text : '' } : null };
-  }
 
   // ---- patterns that are context, and the time of day of the trail ---------------------------------------------------------------------------------------------
   var PATTERN_COLORS = { test: '#4da3ff', handoff: '#ffa94d', split: '#b36bff' };
@@ -5872,16 +5860,8 @@
     });
   }
 
-  /** The transactions that spent the money as events for HoplineTimezone: the time a service first saw them when that was asked, else the time of their block. */
-  function trailItems(w, graph) {
-    var out = [];
-    (w.followed || []).forEach(function (txid) {
-      var n = graph.nodes.get('tx:' + txid), f = n && XT.firstSeen(n.ext);                // the earliest time any service recorded
-      if (f) out.push({ txid: txid, time: f.time, basis: 'first seen' });
-      else if (n && n.time != null) out.push({ txid: txid, time: n.time, basis: 'block time' });
-    });
-    return out;
-  }
+  /** The transactions that spent the money as events for HoplineTimezone: the time a service first saw them when that was asked, else the time of their block (the report's time of day uses the same). */
+  var trailItems = RM.trailItems;
   var zoneMemo = { key: '', z: null };
   function trailZone() {
     var w = moneyNow(); if (!w || !w.followed.length) return null;
@@ -5910,20 +5890,6 @@
     box.appendChild(el('details', { 'class': 'tztable' }, [el('summary', { text: 'All ' + z.offsets.length + ' offsets' }), el('pre', { text: zoneTable(z) })]));
   }
 
-  /** The time of day of the trail for the report, as plain data (what is on screen). */
-  function reportZone(mw, graph) {
-    var items = trailItems(mw, graph); if (!items.length) return null;
-    var z = HoplineTimezone.fit(items);
-    return { n: z.n, spanDays: z.spanDays, enough: z.enough, text: z.text, basis: z.basis, need: z.need,
-             events: z.events.map(function (e) { return { time: e.time, basis: e.basis, txids: e.txids.slice(0, 5), count: e.txids.length }; }),
-             offsets: z.offsets.map(function (o) { return { text: o.text, hours: o.hours.map(function (h) { return HoplineTimezone.hourText(h); }), waking: o.waking, night: o.night, all: o.all }; }) };
-  }
-  /** The patterns for the report, as plain data: { test, handoff, split } each a list of { time, txids, text }, at most 200 of each. */
-  function reportPatterns(r) {
-    function rows(kind, list, when) { return list.slice(0, 200).map(function (p) { return { time: when(p), txids: HoplinePatterns.idsOf(kind, p).map(function (id) { return id.slice(3); }), text: patternWords(kind, p).text }; }); }
-    var out = { test: rows('test', r.test, function (p) { return p.main.time; }), handoff: rows('handoff', r.handoff, function (p) { return p.time; }), split: rows('split', r.split, function (p) { return p.time; }) };
-    return out.test.length + out.handoff.length + out.split.length ? out : null;
-  }
 
   // ---- what the wallets on the canvas hold: Colour by Balance, the Holding funds chip and its group in the Findings ---------------------------------------
   /**
@@ -6664,60 +6630,8 @@
     $('periodFrom').value = PD.formatTime(r.from); $('periodTo').value = PD.formatTime(Math.ceil(r.to / 60) * 60);
     periodError(''); $('periodLabel').focus();
   }
-  /** The transactions of one wallet in a graph, each with what it brought the wallet net: [{ time, net, loaded }]. A deposit is one that brought more than it took out, the same test the wallet's own list uses for its in arrow. */
-  function periodRows(g, id) {
-    var by = new Map(), rows = [];
-    g.edgesOf(id).forEach(function (e) {
-      var key = e.kind === 'out' && e.target === id ? 'recv' : e.kind === 'in' && e.source === id ? 'sent' : null;
-      if (!key) return;
-      var o = by.get(e.txid) || { recv: 0, sent: 0 }; o[key] += e.amount; by.set(e.txid, o);
-    });
-    by.forEach(function (o, txid) { var t = g.nodes.get(ID.tx(txid)); rows.push({ time: t && t.time != null ? t.time : null, net: o.recv - o.sent, loaded: !!t && t.loaded !== false }); });
-    return rows;
-  }
-  function depositsOf(rows) { return rows.filter(function (r) { return r.net > 0; }).map(function (r) { return { time: r.time, sats: r.net }; }); }
-  function periodBtc(x) { return S.fmtBtc(x) + ' BTC'; }
-  /** For the report: each marked period with, for the wallets that matter (those tagged THREAT or VICTIM and the ones the trace starts from; at most 10), what the period says about their deposits in this graph. */
-  function reportPeriods(sub, ids) {
-    if (!state.periods.length) return [];
-    var wallets = ids.filter(function (id) { var n = sub.nodes.get(id); return n && n.type === 'addr'; }).slice(0, 10);
-    return state.periods.map(function (p) {
-      return { label: p.label, from: p.from, to: p.to, wallets: wallets.map(function (id) {
-        var n = sub.nodes.get(id), rows = periodRows(sub, id);
-        return { address: n.address, tag: n.tag || '', loaded: rows.filter(function (r) { return r.loaded; }).length, text: PD.sentence(PD.stats(depositsOf(rows), p), p, { btc: periodBtc }) };
-      }) };
-    });
-  }
-  /**
-   * For the report: the group comparisons of this session, with exactly the numbers of the card on screen, in its words (HoplineTiming.describe), the numbers behind them, and the sample of the chain if one
-   * was read for the same blocks. Only a comparison whose two groups are wholly in the report goes in: no wallet of either hidden, every transaction of either on screen. The others are counted as left
-   * out, so that nothing hidden or off screen is named or counted. A starting point that is hidden is not named. Never more than 10.
-   */
-  function reportComparisons(vis, hid) {
-    if (!cmps.length) return { items: [], off: 0 };
-    var g = state.graph, full = analysis(), shown = HoplineTiming.trailsWithout(timingTrails(), hid);
-    function groupHidden(key) {
-      if (!hid) return false;
-      if (hid.has(key)) return true;
-      var cl = full.clusters.list.filter(function (c) { return c.label === key; })[0];
-      return !!cl && cl.addrs.some(function (a) { return hid.has(a); });
-    }
-    function allShown(key) { var ok = true; g.nodes.forEach(function (n, id) { if (ok && n.type === 'tx' && !vis.nodes.has(id) && HoplineTiming.groupOf(g, full, id) === key) ok = false; }); return ok; }
-    var items = [], off = 0;
-    cmps.forEach(function (c) {
-      var ka = HoplineTiming.groupOf(g, full, c.ids[0]), kb = HoplineTiming.groupOf(g, full, c.ids[1]);
-      if (!ka || !kb || items.length >= 10 || c.ids.some(function (id) { return hid && hid.has(id); }) || groupHidden(ka) || groupHidden(kb) || !allShown(ka) || !allShown(kb)) { off++; return; }
-      var r = HoplineTiming.compareGroups(g, full, ka, kb, { label: timingLabel, trails: shown });
-      if (r.error) { off++; return; }
-      var res = habitChainResult(r.groups[0].heights.concat(r.groups[1].heights)), words = cmpWords(r, res);
-      items.push({ words: words, groups: r.groups.map(function (x) { return { key: x.key, label: x.label, signed: x.signed, first: x.first, last: x.last, wallets: x.wallets, trails: x.trails }; }),
-                   pairs: r.pairs.slice(0, 200).map(function (p) { return { txids: p.txids, why: p.why, gapSeconds: p.gapSeconds, height: p.height }; }), pairCount: r.pairs.length, expected: r.expected,
-                   habits: { rows: r.habits.rows, combination: r.habits.combination, changeMatches: r.habits.changeMatches, canvasTransactions: r.habits.canvasTransactions, minBase: r.habits.minBase },
-                   startingPoints: r.startingPoints, considerations: r.considerations,
-                   chain: res ? { n: res.n, blocks: res.blocks.map(function (b) { return { height: b.height, time: b.time, failed: !!b.failed }; }), source: res.source, at: res.at, requests: res.requests, tally: res.tally } : null });
-    });
-    return { items: items, off: off };
-  }
+  // the readings of a wallet's deposits are the report's too (hopline-report-model.js)
+  var periodRows = RM.periodRows, depositsOf = RM.depositsOf, periodBtc = RM.periodBtc;
   /** What a marked period says about a wallet: its deposits before, inside and after, among the transactions of the wallet that are loaded. Null with no period or nothing loaded. */
   function periodSection(n) {
     if (!state.periods.length) return null;
@@ -7134,110 +7048,30 @@
              members: rows.slice(0, 5000).map(function (r) { return { id: r.id, amount: r.amount, time: r.time }; }) };
   }
 
-  /** Where the money is now as plain data for the report: the numbers, and the wallets of each place (at most 30 each) with their names. */
-  function reportMoney(w, refs, an) {
-    function wallets(bucket) { return HoplineMoney.byWallet(bucket.rows).slice(0, 30).map(function (x) { var n = state.graph.nodes.get(x.id); return { address: x.address, name: (n && n.label) || (KNOWN[x.address] && KNOWN[x.address].label) || x.label || '', amount: x.amount, count: x.count, readAt: x.readAt }; }); }
-    function place(bucket) { return { count: bucket.count, sats: bucket.sats, wallets: wallets(bucket), walletCount: HoplineMoney.byWallet(bucket.rows).length }; }
-    function bwallets(bucket, trail) { return HoplineMoney.byWallet(bucket.rows, trail, bw && bw.hiTotal).slice(0, 30).map(function (x) { var n = state.graph.nodes.get(x.id); return { address: x.address, name: (n && n.label) || (KNOWN[x.address] && KNOWN[x.address].label) || x.label || '', amount: x.amount, lo: x.lo, hi: x.hi, count: x.count, readAt: x.readAt }; }); }
-    function bplace(bucket, trail) { return { count: bucket.count, lo: bucket.lo, hi: bucket.hi, wallets: bwallets(bucket, trail), walletCount: HoplineMoney.byWallet(bucket.rows).length }; }
-    var bw = w.beyond, beyond = bw && (bw.txs || bw.stopped.count) ? { trail: bw.trail, txs: bw.txs, truncated: bw.truncated, fees: bw.fees, resting: bplace(bw.resting, bw.trail), unchecked: bplace(bw.unchecked, bw.trail), movedOn: bplace(bw.movedOn, bw.trail), named: bplace(bw.named, bw.trail),
-                                                                      gap: { count: bw.gap.count, lo: bw.gap.lo, hi: bw.gap.hi }, stopped: { count: bw.stopped.count, txids: bw.stopped.rows.slice(0, 20).map(function (m) { return m.txid; }), sweeps: bw.stopped.rows.filter(function (m) { return flaggedSweep(an, m.txid); }).length } } : null;
-    return { refs: refs.map(routeName), received: w.received, coins: w.coins, txs: w.txs, fees: w.fees, resting: place(w.resting), unchecked: place(w.unchecked), movedOn: place(w.movedOn), named: place(w.named),
-             mixed: { count: w.mixed.count, sats: w.mixed.sats, foreign: w.mixed.foreign, txids: w.mixed.rows.slice(0, 20).map(function (m) { return m.txid; }) }, gap: { count: w.gap.count, sats: w.gap.sats }, beyond: beyond,
-             sum: w.sum, off: w.off, closes: w.closes, truncated: w.truncated };
-  }
-
-  /** What third-party services said about the wallets in the report (what is on screen): HoplineExternal.entries of each wallet, in the order of the wallets. */
-  function reportLookups(nodes) {
-    var out = [];
-    nodes.forEach(function (n) { if (n.type === 'addr' && n.ext) XT.entries(n).forEach(function (e) { out.push(e); }); });
-    return out;
-  }
-
-  /** What the workspace holds that the report (what is on screen) leaves out: { total, left, transactions, wallets, other }, counted over the vertices of the whole graph. */
-  function reportLeftOut(base) {
-    var inReport = new Set(base.nodes.map(function (n) { return n.id; })), r = { total: state.graph.nodes.size, left: 0, transactions: 0, wallets: 0, other: 0 };
-    state.graph.nodes.forEach(function (n) {
-      if (inReport.has(n.id)) return;
-      r.left++;
-      if (n.type === 'tx') r.transactions++; else if (n.type === 'addr') r.wallets++; else r.other++;
-    });
-    return r;
+  /**
+   * What the page hands HoplineReportModel (public/js/hopline-report-model.js): its state, and the few things only it knows (the canvas, the boxes of the Export menu). Made afresh for each
+   * report, so that it reads the state of that moment; the module reads nothing else of the page.
+   */
+  function reportEnv() {
+    return {
+      graph: state.graph, visible: function () { return computeView(state.filter, state.keep, focusOpt(), traceOnly(), hiddenOpt()); }, hidden: hiddenOpt, analysis: analysis,
+      viewState: viewState, sourceBase: sourceBase, basisSources: exportSources, madeWith: madeWithText, packs: reportPacks, known: function (a) { return KNOWN[a]; }, dustSats: state.dustSats,
+      fiat: { on: fiatOn(), state: state.fiat, currency: state.fiat.currency, of: fiatOf, loss: lossFiat, note: fiatNoteText },
+      route: { starts: routeStarts, hub: routeHub, name: routeName, stopName: stopName, stopLabel: !!state.auto.stopLabel, traceData: routeTraceData, lit: routeLit },
+      since: function () { return state.since; }, sinceOpts: sinceOpts,
+      groups: function () { return traceOn() ? Array.from(state.trace.groups.values()).map(reportGroup).filter(Boolean) : []; },
+      patternWords: patternWords, periods: function () { return state.periods; }, comparisons: function () { return cmps; },
+      timing: { label: timingLabel, trails: timingTrails, chain: habitChainResult, words: cmpWords },
+      image: function () { return renderer.toDataUrl(); }
+    };
   }
 
   /**
    * What the report and the facts appendix are both made of: what is on screen, with the money, the losses, the hand-offs, the deposit sources and what is new worked out over that and nothing
-   * else. Null when nothing is on screen. `withImage` asks for the picture of the canvas, which only the report has.
+   * else (HoplineReportModel.build). Null when nothing is on screen. `withImage` asks for the picture of the canvas, which only the report has.
    */
   function reportModel(withImage) {
-    var g = state.graph; g.refreshDerived();
-    var vis = computeView(state.filter, state.keep, focusOpt(), traceOnly(), hiddenOpt());
-    if (!vis.nodes.size) return null;
-    var an = analysis(), title = LB.cleanText($('reportTitle').value, 120) || 'Hopline investigation report', by = LB.cleanText($('reportBy').value, 80);
-    var base = JSON.parse(IO.toJson(g, { only: vis, view: viewState(), source: sourceBase() }));
-    var relayOn = !!($('reportRelay') && $('reportRelay').checked);
-    var repSub = null, repMw = null, repStarts = [], wnRep = null, srcRep = null;                                  // the graph of the report, its money ledger and its starting points: the sections that need them are made after the trace
-    var money = null, zone = null, patterns = null, losses = null, periodsRep = [], comparisonsRep = { items: [], off: 0 };                          // computed over what is on screen: the graph of the report is built from its own data
-    try {
-      var sub = IO.fromJson(JSON.stringify(base)).graph, subAn = AN.analyse(sub, { service: function (a) { return routeHub(ID.addr(a)); } }), onScreen = routeStarts().filter(function (id) { return vis.nodes.has(id); });
-      repSub = sub; repStarts = onScreen;
-      if (onScreen.length) {
-        var mw = HoplineMoney.where(sub, onScreen, { stop: state.auto.stopLabel ? stopName : null, through: true, mix: coinjoinTx([subAn, an]) });
-        repMw = mw;
-        if (mw.received > 0 || mw.coins > 0) { money = reportMoney(mw, onScreen, [subAn, an]); zone = reportZone(mw, sub); }
-      }
-      patterns = reportPatterns(HoplinePatterns.find(sub, subAn));
-      var victims = [], threats = [];
-      sub.nodes.forEach(function (n) { if (n.type !== 'addr') return; if (n.tag === 'VICTIM') victims.push(n.id); else if (n.tag === 'THREAT') threats.push(n.id); });
-      onScreen.forEach(function (id) { if (/^addr:/.test(id) && threats.indexOf(id) < 0 && victims.indexOf(id) < 0) threats.push(id); });
-      if (victims.length && threats.length) { var lr = HoplineLosses.find(sub, subAn, { victims: victims, threats: threats }); if (lr.paid.length || lr.returned.length) losses = reportLosses(lr); }
-      periodsRep = reportPeriods(sub, threats.concat(victims));
-      comparisonsRep = reportComparisons(vis, hiddenOpt());
-    } catch (e) { money = zone = patterns = losses = null; periodsRep = []; comparisonsRep = { items: [], off: 0 }; }
-    var suggestionsLeft = 0;                                                              // a note a model proposed and nobody kept is not the analyst's: it is not in the report or its embedded data, and the report says how many were left out
-    base.nodes.forEach(function (n) { if (n.suggestion) { suggestionsLeft++; delete n.suggestion; } });
-    var peersLeft = false;                                                                // whether a peer was recorded and then left out, so that the report can say so
-    if (!relayOn) base.nodes.forEach(function (n) {                                // the peer that passed a transaction on is an IP address: out of the report and out of its embedded data, unless asked for
-      if (n.type !== 'tx' || !n.ext) return;
-      var r = XT.leavePeersOut(n.ext);                                                  // the network of the peer is about the peer: it goes with it
-      if (r.had) peersLeft = true;
-      if (r.ext) n.ext = r.ext; else delete n.ext;
-    });
-    if (base.view) { delete base.view.name; }                                  // the workspace name is for the names of files: it is not in the report
-    if (base.view) base.view = RP.viewFor(base.view, new Set(base.nodes.map(function (n) { return n.id; })));       // and nothing that is not in the report is named by it (the trace's provenance, the reference, the focus, groups); what you hid is not listed
-    // the report describes what is on screen: a chain or cluster is cut to the vertices that are shown, so nothing hidden leaks in through them
-    var found = RP.analysisFor(an, function (id) { return vis.nodes.has(id); }), atx = found.tx, chains = found.chains, clusters = found.clusters;
-    var trace = routeTraceData(function (id) { return vis.nodes.has(id); }), rf = routeLit();                      // how far the trace got, cut to what is on screen like the rest
-    if (trace && rf && rf.route.vertices.every(function (id) { return vis.nodes.has(id); })) {
-      trace.route = { fromName: routeName(rf.route.from), toName: routeName(rf.route.to), viaHub: rf.route.viaHub.map(routeName),
-                      steps: rf.route.steps.map(function (st) { return { txid: st.txid, time: st.time, nIn: st.nIn, nOut: st.nOut, coinOut: st.coinOut, merges: st.merges, loaded: st.loaded }; }) };
-    }
-    var basisSrc = exportSources();                                                                  // what each name rests on: the analyst's own basis, or the list with its date
-    if (trace && trace.handoffs && trace.handoffs.length) {
-      var annotated = IO.annotateHandoffs(trace.handoffs, basisSrc, state.graph);
-      trace.handoffs = trace.handoffs.map(function (r, i) { return Object.assign({}, r, { nameBasis: annotated[i].nameBasis || '' }); });
-    }
-    if (repSub && state.since && (!$('reportSince') || $('reportSince').checked)) { try { wnRep = WN.forReport(WN.compare(state.since.snap, repSub, sinceOpts())); } catch (e) { wnRep = null; } }       // what is new since the earlier state, over what is on screen
-    if (repSub && repMw && trace && trace.handoffs && trace.handoffs.length) { try { srcRep = SRC.forDeposits(repSub, repMw, repStarts, trace.handoffs, { name: function (id) { return stopName(id) || ''; }, startName: routeName }); } catch (e) { srcRep = null; } }       // where the money of each deposit came from
-    var loadedTx = base.nodes.filter(function (n) { return n.type === 'tx' && n.loaded; }).length;
-    var groups = traceOn() ? Array.from(state.trace.groups.values()).map(reportGroup).filter(Boolean) : [];
-    if (base.view && base.view.trace) { delete base.view.trace.groups; delete base.view.trace.seq; }              // the members of a group are not among this file's vertices: they are listed under groups instead
-    base.evidence = { generatedBy: madeWithText(), title: title, preparedBy: by, generated: new Date().toISOString(), source: sourceBase(), fiat: state.fiat,
-                      counts: { nodes: base.nodes.length, edges: base.edges.length, transactionsLoaded: loadedTx },
-                      analysis: { transactions: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped, thresholds: AN.DEFAULTS } };
-    if (groups.length) base.evidence.groups = groups;
-    if (trace) base.evidence.trace = trace;
-    if (comparisonsRep.items.length) base.evidence.comparisons = { items: comparisonsRep.items, leftOut: comparisonsRep.off };
-    if (wnRep) base.evidence.whatsNew = wnRep;
-    if (srcRep) base.evidence.sources = srcRep;
-    var leftOut = reportLeftOut(base);
-    base.evidence.coverage = leftOut;
-    var image = null; if (withImage) { try { image = renderer.toDataUrl(); } catch (e) { /* a tainted or empty canvas: the report simply has no picture */ } }
-    var model = { title: title, preparedBy: by, generated: Date.now(), madeWith: madeWithText(), evidence: base, nodes: base.nodes, edges: base.edges,
-                  analysis: { tx: atx, chains: chains, clusters: clusters, skipped: an.clusters.skipped }, groups: groups, trace: trace, leftOut: leftOut, lookups: reportLookups(base.nodes), timeEvidence: XT.timeRows(base.nodes), timeRelay: relayOn, timePeersLeft: peersLeft, suggestionsLeft: suggestionsLeft, starts: repStarts.map(function (id) { return id.replace(/^(addr|tx):/, ''); }), periods: periodsRep, comparisons: comparisonsRep, whatsNew: wnRep, sources: srcRep, windowEvidence: HoplineTimeWindow.reportRows(base.nodes), money: money, zone: zone, patterns: patterns, losses: losses,
-                  dustSats: state.dustSats, nameBasis: function (n) { return IO.nameBasis(n, basisSrc); }, known: function (a) { return KNOWN[a] || null; }, disagree: function (a) { var d = KNOWN[a] ? TG.disagreement(LB.claimsOf(KNOWN[a])) : null; return d ? d.text : ''; }, dataLabel: function (n) { return M.dataLabel(M.dataOf(n)); }, packs: reportPacks(), fiat: fiatOn() ? function (s, t) { var f = fiatOf(s, t); return f ? f.text : ''; } : null, fiatNote: fiatNoteText(),
-                  image: image, fingerprint: function (n) { var f = AN.fingerprint(n); return f ? f.text : ''; } };
-    return { model: model, base: base, loadedTx: loadedTx };
+    return RM.build(reportEnv(), { title: $('reportTitle').value, by: $('reportBy').value, relay: !!($('reportRelay') && $('reportRelay').checked), since: !$('reportSince') || $('reportSince').checked, withImage: withImage });
   }
 
   /** The investigation report: what is on screen, as one file with its evidence embedded. */
