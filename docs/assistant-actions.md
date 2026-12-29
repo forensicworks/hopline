@@ -91,4 +91,4 @@ It is also reachable by hand: select two wallets of two groups and a button in t
 
 ## Step 4, after this has been used on real cases
 
-Bounded runs: the model sees the result of what was applied and proposes the next batch, with a request budget for the whole run and an approval for every batch. It is not built until step 3 has shown where the model goes wrong.
+Bounded runs: the model sees the result of what was applied and proposes the next batch, with a request budget for the whole run and an approval for every batch. It is not built until step 3 has shown where the model goes wrong. The design to choose from, with the bounds, the stops and the order of building, is in `docs/assistant-bounded-runs.md`.
