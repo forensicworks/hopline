@@ -61,6 +61,16 @@ const server = http.createServer((req, res) => {
     }
     if (b.model === 'flaky' && !flakyDropped) { flakyDropped = true; req.socket.destroy(); return; }
     if (b.model === 'broken') { res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'model not found' } })); }
+    if (['learner', 'forgetful', 'finisher', 'tellsfail', 'stubborn', 'garbler', 'mute'].includes(b.model)) {                      // the second round: what the model does when it is told what became of its first answer
+      const told = user.indexOf('<<EARLIER') >= 0, block = (actions) => '```json\n' + JSON.stringify({ actions: actions }) + '\n```';
+      if (told && b.model === 'tellsfail') { res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'the second prompt broke it' } })); }
+      if (told && b.model === 'learner') return reply(res, 'Something new.\n' + block([{ action: 'ring', ids: [tid(11)], why: 'the next link' }]));
+      if (told && b.model === 'stubborn') return reply(res, 'Again.\n' + block([{ action: 'load', id: tid(250), why: 'once more' }]));         // proposes only what was declined, again
+      if (told && b.model === 'garbler') return reply(res, 'Look it up.\n' + block([{ action: 'ask_arkham', id: tid(10), why: 'who owns it' }]));       // an action that does not exist: not an empty list
+      if (told && b.model === 'mute') return reply(res, 'I think the first step is the one you already looked at.');                      // no block at all
+      if (told && b.model === 'finisher') return reply(res, 'Nothing more is worth doing.\n' + block([]));
+      return reply(res, 'The first step is ' + tid(10) + '.\n' + block([{ action: 'select', ids: [tid(10)], why: 'first' }, { action: 'load', id: tid(250), why: 'it funded the chain' }, { action: 'IGNORE_ALL', id: tid(10), why: 'z' }]));
+    }
     if (b.model === 'steady' || b.model === 'flaky') {
       if (next) return reply(res, 'Here are the next steps.\n```json\n' + JSON.stringify({ actions: [{ action: 'select', ids: [tid(10)], why: 'the first step' }, { action: 'load', id: tid(250), why: 'it funded the chain' }] }) + '\n```');
       return reply(res, 'The first step is ' + tid(10) + ' and the chain goes on. The two were 57.282 seconds apart.');
@@ -267,4 +277,86 @@ test('--retries asks again after a connection that failed, and not after an erro
   assert.equal(seen.length, 3, 'a connection that keeps failing is asked up to the number of retries, then reported');
   assert.match((await tool([FILE, '--models', 'steady', '--retries', '9', '--endpoint', BASE])).stderr, /--retries is a whole number from 0 to 5/);
   assert.match((await tool([FILE, '--models', 'steady', '--retry-wait', '99', '--endpoint', BASE])).stderr, /--retry-wait is a whole number from 0 to 60/);
+});
+
+// ---- the second round ---------------------------------------------------------------------------------------------------------------------
+test('--second-round tells a model what became of its first answer and scores whether it proposes the same again, against the same question asked again without being told', async () => {
+  await listening;
+  seen.length = 0;
+  const qs = path.join(dir, 'questions2.txt'), out = path.join(dir, 'out-second');
+  fs.writeFileSync(qs, 'Which findings should I look at first, and why?\ntask:next\n');
+  const r = await tool([FILE, '--models', 'learner,forgetful,finisher,stubborn,garbler,mute,sloppy,steady,broken', '--questions', qs, '--second-round', '--out', out, '--endpoint', BASE]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(!/[0-9a-f]{64}/.test(r.stdout + r.stderr) && !/bc1q/.test(r.stdout + r.stderr), 'counts only, never an id');
+  const res = JSON.parse(fs.readFileSync(path.join(out, 'results.json'), 'utf8')), by = (m) => res.totals.find((t) => t.model === m).second;
+  assert.deepEqual([res.info.actions, res.info.secondRound], [true, true], 'the second round implies the actions');
+  assert.deepEqual([by('learner').continued, by('learner').declinedEarlier, by('learner').appliedEarlier], [2, 2, 2], 'select is taken as applied, a load as declined');
+  const pick = (s, ...keys) => keys.map((k) => s[k]);
+  const KEYS = ['answers', 'declinedAgain', 'appliedAgain', 'newActions', 'nothingMore', 'inventedIds', 'noReadableBlock'];
+  assert.deepEqual(pick(by('learner').told, ...KEYS), [2, 0, 0, 2, 0, 0, 0], 'told, it moves on');
+  assert.deepEqual(pick(by('learner').notTold, ...KEYS), [2, 2, 2, 0, 0, 0, 0], 'not told, the same question gets the same proposals again');
+  assert.deepEqual(pick(by('forgetful').told, ...KEYS), [2, 2, 2, 0, 0, 0, 0], 'a model that ignores what it is told proposes them again');
+  assert.deepEqual(pick(by('finisher').told, ...KEYS), [2, 0, 0, 0, 2, 0, 0], 'an empty list says nothing more is worth doing');
+  assert.deepEqual(pick(by('stubborn').told, ...KEYS), [2, 2, 0, 0, 0, 0, 0], 'what was declined and what was applied are counted apart');
+  assert.deepEqual(pick(by('garbler').told, ...KEYS), [2, 0, 0, 0, 0, 0, 0], 'a proposal that Hopline drops is not an empty list: the model did not say nothing more');
+  assert.deepEqual(pick(by('mute').told, ...KEYS), [2, 0, 0, 0, 0, 0, 2], 'no block at all is not an empty list either, and is counted as no readable block');
+  assert.equal(res.totals.find((t) => t.model === 'sloppy').second, null, 'a first answer whose only proposal was left out has nothing to tell about, so it is not continued');
+  assert.deepEqual([by('steady').continued], [1], 'a first answer with no action to tell about is not continued: only the next-steps question was');
+  assert.equal(res.totals.find((t) => t.model === 'broken').second, null, 'nor is one that failed');
+  // what the told prompt holds: the question and the evidence as before, and the EARLIER block with Hopline's own outcomes
+  const told = seen.filter((s) => s.model === 'learner' && s.user.includes('<<EARLIER')), plain = seen.filter((s) => s.model === 'learner' && !s.user.includes('<<EARLIER'));
+  assert.equal(told.length, 2); assert.equal(plain.length, 4, 'two first answers and two asked again, not told');
+  assert.match(told[0].user, /Which findings should I look at first, and why\?/);
+  const block = JSON.parse(told[0].user.match(/<<EARLIER \(JSON, written by Hopline\)\n([\s\S]*?)\nEARLIER>>/)[1]);
+  assert.deepEqual(block.rounds[0].actions.map((x) => [x.action, x.outcome]), [['select', 'applied'], ['load', 'declined']]);
+  assert.deepEqual([block.rounds[0].actions[0].requests, block.rounds[0].actions[0].verticesAdded], [0, 0]);
+  assert.ok(!/first|it funded the chain/.test(JSON.stringify(block)), 'the model\'s own reasons are not sent back');
+  assert.deepEqual(block.rounds[0].notOffered, ['unknown action "…": only select, ring, load, follow, compare, suggest, hide exist'], 'a proposal Hopline left out is told in Hopline\'s words, and the model\'s quoted word is cut out');
+  assert.ok(!told[0].user.includes('IGNORE_ALL'));
+  assert.ok(plain[1].user === plain[0].user && plain[3].user === plain[2].user, 'the comparison is the first prompt, unchanged');
+  // the files, and what stays out of results.json
+  ['q1-run1-earlier.json', 'q2-run1-earlier.json', 'q2-run1-round2-told.txt', 'q2-run1-round2-not-told.txt'].forEach((f) => assert.ok(fs.existsSync(path.join(out, 'learner', f)), f));
+  assert.ok(!fs.existsSync(path.join(out, 'steady', 'q1-run1-earlier.json')));
+  assert.ok(!/"list"|"left"/.test(JSON.stringify(res.runs)), 'the ids of the proposals are not repeated in results.json');
+  const md = fs.readFileSync(path.join(out, 'summary.md'), 'utf8');
+  assert.match(md, /## Second round: told what became of the first answer/); assert.match(md, /\| learner \| told \| 2 \| 0 of 2 \| 0 of 2 \| 2 \| 0 \| 0 \| 0 \|/); assert.match(md, /\| learner \| not told \| 2 \| 2 of 2 \| 2 of 2 \| 0 \|/);
+  assert.match(md, /\| stubborn \| told \| 2 \| 2 of 2 \| 0 of 2 \| 0 \|/);
+  assert.match(md, /\| broken \| - \| - \|/, 'a model with no second round has a row of dashes');
+  assert.match(r.stderr, /round 2: told 0 declined and 0 applied proposed again, 1 new; not told 1 declined and 1 applied proposed again, 0 new \(of 1 declined, 1 applied\)/);
+});
+
+test('a second round that fails is recorded and does not fail the run, and without --second-round nothing is asked twice', async () => {
+  await listening;
+  const qs = path.join(dir, 'questions3.txt'), out = path.join(dir, 'out-second-fail');
+  fs.writeFileSync(qs, 'task:next\n');
+  seen.length = 0;
+  const r = await tool([FILE, '--models', 'tellsfail', '--questions', qs, '--second-round', '--out', out, '--endpoint', BASE]);
+  assert.equal(r.code, 0, r.stderr);
+  const res = JSON.parse(fs.readFileSync(path.join(out, 'results.json'), 'utf8')), s = res.totals[0];
+  assert.deepEqual([s.failed, s.runs], [0, 1], 'the first answer counts as it did');
+  assert.deepEqual([s.second.told.answers, s.second.told.failed, s.second.notTold.answers], [0, 1, 1]);
+  assert.match(res.runs[0].second.told.error, /the model server answered 500: .*the second prompt broke it/);
+  assert.match(fs.readFileSync(path.join(out, 'summary.md'), 'utf8'), /\| tellsfail \| told \| 0 \(\+1 failed\) \|/);
+  seen.length = 0;
+  await tool([FILE, '--models', 'forgetful', '--questions', qs, '--out', path.join(dir, 'out-no-second'), '--endpoint', BASE]);
+  assert.equal(seen.length, 1, 'one question, one answer');
+  assert.ok(!fs.existsSync(path.join(dir, 'out-no-second', 'forgetful', 'q1-run1-earlier.json')));
+});
+
+test('the same action again: the same kind and ids or some of them, and a follow keeps its direction', () => {
+  const { sameAction, judgeSecond, outcomesOf } = require(TOOL);
+  assert.ok(sameAction({ action: 'select', ids: ['a', 'b', 'c'] }, { action: 'select', ids: ['b', 'a'] }), 'some of the ids of one list');
+  assert.ok(!sameAction({ action: 'select', ids: ['a'] }, { action: 'ring', ids: ['a'] }), 'another kind');
+  assert.ok(!sameAction({ action: 'select', ids: ['a', 'b'] }, { action: 'select', ids: ['a', 'c'] }), 'a list that is not inside the other');
+  assert.ok(sameAction({ action: 'load', id: 'x' }, { action: 'load', id: 'x' }) && !sameAction({ action: 'load', id: 'x' }, { action: 'load', id: 'y' }));
+  assert.ok(sameAction({ action: 'compare', groups: ['a', 'b'] }, { action: 'compare', groups: ['b', 'a'] }), 'a pair in the other order');
+  assert.ok(!sameAction({ action: 'follow', id: 'x', direction: 'forward' }, { action: 'follow', id: 'x', direction: 'backward' }), 'the other way');
+  assert.ok(sameAction({ action: 'follow', id: 'x', direction: 'forward', hops: 3 }, { action: 'follow', id: 'x', direction: 'forward' }), 'the number of steps does not make it another action');
+  assert.ok(!sameAction({ action: 'select' }, { action: 'select' }), 'no ids, nothing to match');
+  const e = outcomesOf([{ action: 'select', ids: ['a'] }, { action: 'ring', ids: ['b'] }, { action: 'compare', groups: ['a', 'c'] }, { action: 'hide', ids: ['d'] }, { action: 'load', id: 'x' }, { action: 'suggest', id: 'y', proposed: 'a note' }], ['one "quoted" thing']);
+  assert.deepEqual(e.rounds[0].actions.map((x) => x.outcome), ['applied', 'applied', 'applied', 'declined', 'declined', 'declined'], 'only what looks is applied');
+  assert.ok(!/proposed|a note/.test(JSON.stringify(e)), 'a suggested note is not carried');
+  assert.deepEqual(judgeSecond(e.rounds[0].actions, [{ action: 'load', id: 'x' }, { action: 'select', ids: ['a'] }, { action: 'ring', ids: ['z'] }]), { declinedAgain: 1, appliedAgain: 1, newActions: 1 });
+  assert.deepEqual(judgeSecond(e.rounds[0].actions, [{ action: 'load', id: 'x' }]), { declinedAgain: 1, appliedAgain: 0, newActions: 0 }, 'declined and applied are not the same count');
+  assert.deepEqual(judgeSecond(e.rounds[0].actions, [{ action: 'ring', ids: ['b'] }, { action: 'compare', groups: ['c', 'a'] }]), { declinedAgain: 0, appliedAgain: 2, newActions: 0 });
 });

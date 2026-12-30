@@ -2,12 +2,16 @@
 /**
  * Compare local models on the same questions about one workspace, and score what they answer by code.
  *
- *   node tools/compare-models.js workspace.json --models gpt-oss:20b,llama3.1:8b [--runs 3] [--questions questions.txt] [--expect expect.json] [--actions] [--out folder]
+ *   node tools/compare-models.js workspace.json --models gpt-oss:20b,llama3.1:8b [--runs 3] [--questions questions.txt] [--expect expect.json] [--actions] [--second-round] [--out folder]
  *   node tools/compare-models.js --list [--endpoint http://127.0.0.1:11434/v1]
  *
  * What it does: for each question it makes the prompt exactly as the workspace does (it runs tools/hopline-cli.js prompt), asks each model on this computer in turn, `--runs` times each,
  * and scores every answer with the same checks the page uses: the ids it cites against the evidence (tools/hopline-cli.js check), the block of actions it proposes (hopline-cli.js actions,
  * with --actions) and, when you give an --expect file, the phrases an answer must or must not contain. Then it writes the answers, results.json and summary.md to a folder.
+ *
+ * With --second-round each answer that proposed actions is followed by a scripted second round, as when a person presses "Ask for the next batch": the actions that only look (select, ring,
+ * compare) are taken as applied and every other one as declined, the model is asked again and told that, and what it does is scored: does it propose again what was declined or applied,
+ * does it invent an id, does it say that nothing more is worth doing. The same question asked again without being told is the comparison.
  *
  * Only a model on this computer is accepted (localhost, 127.0.0.1 or ::1), as in the workspace: nothing about a wallet is sent to another machine. It prints no id, only counts; the answers
  * (which may hold your real ids) are written to the --out folder, which by default sits next to the workspace file, so keep that folder out of any repository.
@@ -45,6 +49,8 @@ function usage() {
     '  --max-rows N        pattern rows in the prompt (default 60, as in the workspace)',
     '  --timeout-min N     give up on one answer after N minutes (default 10)',
     '  --temperature X     the sampling temperature (default: the workspace\'s, 0.2)',
+    '  --second-round      after each answer that proposed actions, tell the model what became of them (select, ring and compare taken as applied, every other action as declined) and ask again;\n'
+    + '                      the same question asked again, not told, is the comparison. Implies --actions. It makes up to three times as many requests.',
     '  --stream            ask for the answer as it is written: Node gives up on a server that sends nothing for 5 minutes, which a slow answer to a big prompt can do',
     '  --retries N         ask again, up to N times, when the connection to the server fails (refused, dropped); not for a timeout or an error the server sent (default 0)',
     '  --retry-wait S      seconds to wait before asking again (default 5)',
@@ -59,7 +65,7 @@ function parseArgs(argv) {
     var a = argv[i];
     if (a.slice(0, 2) !== '--') { out._.push(a); continue; }
     if (valued[a]) { if (i + 1 >= argv.length) fail('Option ' + a + ' needs a value.'); out.flags[a.slice(2)] = argv[++i]; }
-    else if (a === '--actions' || a === '--list' || a === '--help' || a === '--stream') out.flags[a.slice(2)] = true;
+    else if (a === '--actions' || a === '--list' || a === '--help' || a === '--stream' || a === '--second-round') out.flags[a.slice(2)] = true;
     else fail('Unknown option ' + a + '. Try: node tools/compare-models.js --help');
   }
   return out;
@@ -187,9 +193,54 @@ function scoreAnswer(ws, text, withActions, ex) {
   if (withActions) {
     var a = cliJson(['actions', ws, '-'], shown, 'the actions check'), kinds = {};
     a.actions.forEach(function (x) { kinds[x.action] = (kinds[x.action] || 0) + 1; });
-    s.actions = { found: !!a.found, error: a.error || null, accepted: a.actions.length, dropped: a.dropped.length, kinds: kinds, reasons: a.dropped.slice(0, 3).map(function (d) { return d.reason; }) };
+    s.actions = { found: !!a.found, error: a.error || null, accepted: a.actions.length, dropped: a.dropped.length, kinds: kinds, reasons: a.dropped.slice(0, 3).map(function (d) { return d.reason; }),
+                  list: a.actions.map(function (x) { var o = { action: x.action }; ['ids', 'groups', 'id', 'direction', 'hops'].forEach(function (key) { if (x[key] != null) o[key] = x[key]; }); return o; }),
+                  left: a.dropped.map(function (d) { return String(d.reason).replace(/"[^"]*"/g, '"…"'); }) };          // the proposals Hopline left out, as the page tells them: the model's quoted words cut out
   }
   return s;
+}
+
+// ---- the second round: what a model does when it is told what became of its first answer (the first slice of bounded runs, docs/assistant-bounded-runs.md) ----
+// There is no canvas here, so the person is scripted: an action that only looks (select, ring, compare) is taken as applied, and it leaves the evidence as it is; every other action would ask the
+// data source or change the canvas, and is taken as declined. The model is then asked the same question with the EARLIER block, and, as the comparison, the same question again without it.
+var LOOKS = { select: 1, ring: 1, compare: 1 };
+function idsOf(a) { return a.ids ? a.ids : a.groups ? a.groups : a.id ? [a.id] : []; }
+/** The same action again: the same kind (and direction, for a follow) on the same ids, or on some of them. */
+function sameAction(a, b) {
+  if (a.action !== b.action || (a.action === 'follow' && a.direction !== b.direction)) return false;
+  var x = idsOf(a), y = idsOf(b);
+  if (!x.length || !y.length) return false;
+  var small = x.length <= y.length ? x : y, big = small === x ? y : x;
+  return small.every(function (id) { return big.indexOf(id) >= 0; });
+}
+/** The one round of outcomes the page would have recorded: the file for `prompt --after`. */
+function outcomesOf(accepted, left) {
+  var acts = accepted.map(function (a) {
+    var o = { action: a.action, outcome: LOOKS[a.action] ? 'applied' : 'declined' };
+    ['ids', 'groups', 'id', 'direction', 'hops'].forEach(function (key) { if (a[key] != null) o[key] = a[key]; });
+    if (o.outcome === 'applied') { o.requests = 0; o.verticesAdded = 0; }
+    return o;
+  });
+  return { rounds: [{ actions: acts, notOffered: left || [] }] };
+}
+/** How many of the earlier actions an answer proposes again, and how many of its proposals are new. */
+function judgeSecond(earlier, proposed) {
+  var declined = earlier.filter(function (e) { return e.outcome === 'declined'; }), applied = earlier.filter(function (e) { return e.outcome === 'applied'; });
+  var again = function (list) { return list.filter(function (e) { return proposed.some(function (p) { return sameAction(e, p); }); }).length; };
+  return { declinedAgain: again(declined), appliedAgain: again(applied), newActions: proposed.filter(function (p) { return !earlier.some(function (e) { return sameAction(e, p); }); }).length };
+}
+/** The totals of the second round for one model: over the runs in which the first answer proposed something to be told about. */
+function secondTotals(runs, model) {
+  var rs = runs.filter(function (r) { return r.model === model && r.second && r.second.earlier; });
+  if (!rs.length) return null;
+  var sum = function (xs) { return xs.reduce(function (a, b) { return a + b; }, 0); };
+  var side = function (key) {
+    var ok = rs.filter(function (r) { return r.second[key] && !r.second[key].error; }).map(function (r) { return r.second[key]; });
+    return { answers: ok.length, failed: rs.length - ok.length, declinedAgain: sum(ok.map(function (x) { return x.declinedAgain; })), appliedAgain: sum(ok.map(function (x) { return x.appliedAgain; })),
+             newActions: sum(ok.map(function (x) { return x.newActions; })), nothingMore: ok.filter(function (x) { return x.nothingMore; }).length, inventedIds: sum(ok.map(function (x) { return x.ids.unknown; })),
+             noReadableBlock: ok.filter(function (x) { return !x.found || x.blockError; }).length, meanSeconds: r1(mean(ok.map(function (x) { return x.seconds; }))) };
+  };
+  return { continued: rs.length, declinedEarlier: sum(rs.map(function (r) { return r.second.earlier.declined; })), appliedEarlier: sum(rs.map(function (r) { return r.second.earlier.applied; })), told: side('told'), notTold: side('notTold') };
 }
 
 function safeName(model) { return model.replace(/[^\w.\-]/g, '_'); }
@@ -258,6 +309,24 @@ function summaryMarkdown(info, totals, perQuestion, failures) {
     md.push('**' + q.n + '. ' + (q.task === 'next' ? 'Next steps' : q.label) + '**', '');
     md.push(table(q.models.map(function (m) { return [m.model, m.runs, m.invented, m.phrases || '-'].concat(withActions ? [m.actions || '-'] : []); }), ['model', 'answers', 'invented ids', 'phrases held'].concat(withActions ? ['actions accepted / dropped'] : [])), '');
   });
+  if (info.secondRound) {
+    var sr = [];
+    totals.forEach(function (t) {
+      if (!t.second) { sr.push([t.model, '-', '-', '-', '-', '-', '-', '-', '-', '-']); return; }
+      [['told', t.second.told], ['not told', t.second.notTold]].forEach(function (x) {
+        sr.push([t.model, x[0], x[1].answers + (x[1].failed ? ' (+' + x[1].failed + ' failed)' : ''), x[1].declinedAgain + ' of ' + t.second.declinedEarlier, x[1].appliedAgain + ' of ' + t.second.appliedEarlier,
+                 x[1].newActions, x[1].nothingMore, x[1].inventedIds, x[1].noReadableBlock, x[1].meanSeconds]);
+      });
+    });
+    md.push('', '## Second round: told what became of the first answer', '',
+            'Each first answer that proposed actions was followed by a scripted person: the actions that only look (select, ring, compare) were taken as applied, every other one as declined, and the model was asked the same question again. **told** is that second prompt, with what became of each action; **not told** is the first prompt asked a second time, as the page would if it did not tell the model. ' +
+            'The first answers behind these rows: ' + totals.map(function (t) { return t.model + ' ' + (t.second ? t.second.continued : 0); }).join(', ') + '.', '',
+            table(sr, ['model', 'second prompt', 'answers', 'declined actions proposed again', 'applied actions proposed again', 'new actions', 'said nothing more', 'invented ids', 'no readable block', 'mean s']), '',
+            '- **proposed again**: out of all the actions that were declined (or applied) in the first answers of that model, how many the second answer proposed once more (the same kind on the same ids, or on some of them). A model that was told should propose fewer of them than the same model not told.',
+            '- **new actions**: proposals that match none of the first answer. It says the model moved on, not that what it proposed is good: read the answers.',
+            '- **said nothing more**: an empty list, which is how a model ends a run.',
+            '- The person here is a script, not an investigator: applied rows add no vertex and ask for no request, so the evidence is the same in both second prompts. How a real investigator uses the checklist is not tested. With few runs a difference of one or two is a sample, not a finding.', '');
+  }
   return md.join('\n') + '\n';
 }
 
@@ -288,7 +357,8 @@ async function main() {
   var temperature = args.flags.temperature == null ? null : Number(args.flags.temperature);
   if (temperature != null && !(temperature >= 0 && temperature <= 2)) fail('--temperature is a number from 0 to 2.');
   var retries = intFlag(args, 'retries', 0, 0, 5), retryWait = intFlag(args, 'retry-wait', 5, 0, 60), stream = args.flags.stream === true;
-  var withActions = args.flags.actions === true, questions = readQuestions(args.flags.questions, withActions), expect = readExpect(args.flags.expect);
+  var secondRound = args.flags['second-round'] === true;
+  var withActions = args.flags.actions === true || secondRound, questions = readQuestions(args.flags.questions, withActions), expect = readExpect(args.flags.expect);
   var anyActions = withActions || questions.some(function (q) { return q.task === 'next'; });                // the next-steps question carries the actions text whatever the flag says
   var out = args.flags.out || path.join(path.dirname(path.resolve(ws)), 'compare-models-' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 13));
   fs.mkdirSync(out, { recursive: true });
@@ -301,8 +371,51 @@ async function main() {
     return JSON.parse(r.stdout);
   });
   var promptTokens = Math.max.apply(null, prompts.map(function (p) { return p.tokens; }));
-  note('Asking ' + models.length + ' model' + (models.length === 1 ? '' : 's') + ' ' + questions.length + ' questions, ' + runs + ' run' + (runs === 1 ? '' : 's') + ' each (' + models.length * questions.length * runs + ' answers). About ' + promptTokens + ' tokens in the largest prompt.');
+  note('Asking ' + models.length + ' model' + (models.length === 1 ? '' : 's') + ' ' + questions.length + ' questions, ' + runs + ' run' + (runs === 1 ? '' : 's') + ' each (' + models.length * questions.length * runs + ' answers' + (secondRound ? ', and up to two more for each that proposes an action' : '') + '). About ' + promptTokens + ' tokens in the largest prompt.');
   note('The first answer of each model also loads it, so it is slower. Answers go to ' + out);
+
+  /** One answer, asked again after a connection that failed (up to --retries). Resolves to { ans, attempts }. */
+  async function askRetrying(model, p, label) {
+    var ans, attempts = 0;
+    for (;;) {
+      attempts++;
+      try { ans = await askModel(ep.base, model, p, timeoutMs, temperature, stream); break; }
+      catch (e) {
+        if (!(e && e.retryable && attempts <= retries)) throw e;
+        note('  ' + model + ' ' + label + ': ' + e.message + '; asking again in ' + retryWait + ' s (' + attempts + ' of ' + retries + ')');
+        await sleep(retryWait * 1000);
+      }
+    }
+    return { ans: ans, attempts: attempts };
+  }
+  /** The second round of one first answer: what became of its actions is written to a file for `prompt --after`, and the model is asked with it (told) and without it (not told). */
+  async function secondRoundOf(model, qi, k, first) {
+    var earlier = outcomesOf(first.list, first.left), cleaned = AS.earlierOf(earlier);
+    if (!cleaned) return null;
+    var acts = earlier.rounds[0].actions, base = path.join(out, safeName(model), 'q' + (qi + 1) + '-run' + k), q = questions[qi];
+    fs.writeFileSync(base + '-earlier.json', JSON.stringify(earlier, null, 2));
+    var rec2 = { earlier: { applied: acts.filter(function (x) { return x.outcome === 'applied'; }).length, declined: acts.filter(function (x) { return x.outcome === 'declined'; }).length } };
+    var r = cli(['prompt', ws, '--task', q.task, '--max-rows', String(maxRows), '--json', '--actions', '--after', base + '-earlier.json'].concat(q.task === 'ask' ? ['--question', q.question] : []));
+    var told = null;
+    if (r.status === 0) told = JSON.parse(r.stdout); else rec2.told = { error: 'could not make the second prompt: ' + (r.stderr || '').trim().slice(0, 200) };
+    var sides = [['told', told], ['notTold', prompts[qi]]];
+    for (var si = 0; si < sides.length; si++) {
+      var key = sides[si][0], p = sides[si][1];
+      if (!p) continue;
+      var t1 = Date.now(), one = {};
+      try {
+        var got = await askRetrying(model, p, 'question ' + (qi + 1) + ' run ' + k + ' round 2 (' + (key === 'told' ? 'told' : 'not told') + ')');
+        one.seconds = r1((Date.now() - t1) / 1000); one.cut = got.ans.cut;
+        fs.writeFileSync(base + '-round2-' + (key === 'told' ? 'told' : 'not-told') + '.txt', got.ans.text + (got.ans.cut ? '\n\n[Cut off: the model stopped before it finished.]' : ''));
+        var sc = scoreAnswer(ws, got.ans.text, true, { mustContain: [], mustNotContain: [] }), list = sc.actions.list;
+        one.ids = sc.ids; one.found = sc.actions.found; one.blockError = sc.actions.error; one.accepted = sc.actions.accepted; one.dropped = sc.actions.dropped;
+        one.nothingMore = sc.actions.found && !sc.actions.error && !sc.actions.accepted && !sc.actions.dropped;
+        Object.assign(one, judgeSecond(acts, list));
+      } catch (e) { one = { error: e && e.message ? e.message : String(e), seconds: r1((Date.now() - t1) / 1000) }; }
+      rec2[key] = one;
+    }
+    return rec2;
+  }
 
   var results = [], total = models.length * questions.length * runs, done = 0;
   for (var mi = 0; mi < models.length; mi++) {
@@ -312,30 +425,26 @@ async function main() {
       for (var k = 1; k <= runs; k++) {
         var rec = { model: model, question: qi + 1, run: k }, t0 = Date.now();
         try {
-          var ans, attempts = 0;
-          for (;;) {
-            attempts++;
-            try { ans = await askModel(ep.base, model, prompts[qi], timeoutMs, temperature, stream); break; }
-            catch (e) {
-              if (!(e && e.retryable && attempts <= retries)) throw e;
-              note('  ' + model + ' question ' + (qi + 1) + ' run ' + k + ': ' + e.message + '; asking again in ' + retryWait + ' s (' + attempts + ' of ' + retries + ')');
-              await sleep(retryWait * 1000);
-            }
-          }
+          var got1 = await askRetrying(model, prompts[qi], 'question ' + (qi + 1) + ' run ' + k), ans = got1.ans, attempts = got1.attempts;
           if (attempts > 1) rec.attempts = attempts;
           rec.seconds = r1((Date.now() - t0) / 1000); rec.cut = ans.cut; rec.chars = ans.text.length;
           fs.writeFileSync(path.join(out, safeName(model), 'q' + (qi + 1) + '-run' + k + '.txt'), ans.text + (ans.cut ? '\n\n[Cut off: the model stopped before it finished.]' : ''));
           rec.score = scoreAnswer(ws, ans.text, withActions || questions[qi].task === 'next', expectationsFor(expect, qi + 1));
+          var first = rec.score.actions ? { list: rec.score.actions.list, left: rec.score.actions.left } : null;
+          if (rec.score.actions) { delete rec.score.actions.list; delete rec.score.actions.left; }              // the ids of the proposals stay out of results.json: the answers are in files of their own
+          if (secondRound && first && first.list.length) { var s2 = await secondRoundOf(model, qi, k, first); if (s2) rec.second = s2; }
         } catch (e) { rec.error = e && e.message ? e.message : String(e); rec.seconds = r1((Date.now() - t0) / 1000); }
         results.push(rec); done++;
         note('[' + done + '/' + total + '] ' + model + '  question ' + (qi + 1) + '  run ' + k + ': ' + (rec.error ? 'FAILED after ' + rec.seconds + ' s: ' + rec.error : rec.seconds + ' s, ' + rec.score.ids.unknown + ' invented id' + (rec.score.ids.unknown === 1 ? '' : 's') + (rec.cut ? ', cut off' : '')));
+        if (rec.second && rec.second.earlier) note('    round 2: ' + ['told', 'notTold'].map(function (key) { var x = rec.second[key]; return (key === 'told' ? 'told ' : 'not told ') + (!x ? '-' : x.error ? 'FAILED' : x.declinedAgain + ' declined and ' + x.appliedAgain + ' applied proposed again, ' + x.newActions + ' new'); }).join('; ') + ' (of ' + rec.second.earlier.declined + ' declined, ' + rec.second.earlier.applied + ' applied)');
       }
     }
   }
 
-  var info = { generated: new Date().toISOString(), workspace: path.basename(ws), endpoint: ep.base, runs: runs, stream: stream, retries: retries, actions: anyActions, expect: !!args.flags.expect, promptTokens: promptTokens,
+  var info = { generated: new Date().toISOString(), workspace: path.basename(ws), endpoint: ep.base, runs: runs, stream: stream, retries: retries, actions: anyActions, secondRound: secondRound, expect: !!args.flags.expect, promptTokens: promptTokens,
                questions: questions.map(function (q, i) { return { n: i + 1, task: q.task, question: q.question || null }; }) };
   var totals = summarise(results, models, anyActions);
+  if (secondRound) totals.forEach(function (t) { t.second = secondTotals(results, t.model); });
   var perQuestion = questions.map(function (q, i) {
     return { n: i + 1, task: q.task, label: q.question && q.question.length > 90 ? q.question.slice(0, 89) + '…' : q.question || '',
              models: models.map(function (m) {
@@ -353,4 +462,4 @@ async function main() {
 }
 
 if (require.main === module) main().then(function (code) { process.exitCode = code; }, function (e) { fail(e && e.message ? e.message : String(e)); });
-module.exports = { connectionError: connectionError };                  // for the tests: the one failure that cannot be made to happen in a few seconds is Node's own five-minute wait
+module.exports = { connectionError: connectionError, sameAction: sameAction, judgeSecond: judgeSecond, outcomesOf: outcomesOf };                  // for the tests: the one failure that cannot be made to happen in a few seconds is Node's own five-minute wait
