@@ -10,6 +10,7 @@ It runs on the computer that has the model server (Ollama, LM Studio, the llama.
 node tools/compare-models.js --list                                  # the models the server has
 node tools/compare-models.js workspace.json --models gpt-oss:20b,llama3.1:8b,qwen2.5:14b
 node tools/compare-models.js workspace.json --models gpt-oss:20b,llama3.1:8b --runs 3 --actions --questions questions.txt --expect expect.json
+node tools/compare-models.js workspace.json --models gpt-oss:20b --runs 3 --second-round     # what a model does when it is told what became of its first answer
 ```
 
 `workspace.json` is a file made by **Export > JSON** in the workspace. Before the first run raise the context window of the server (in Ollama, `OLLAMA_CONTEXT_LENGTH=32768`): a prompt is 13,000 to 17,000 tokens with a real case loaded, and the answer needs room too. A model that cannot read it all answers from the first part only, or is cut off (the summary says how large the largest prompt is, and counts the answers that were cut off).
@@ -23,6 +24,7 @@ The models are asked one after the other, each question `--runs` times (the defa
 | `--questions FILE` | one question per line; a line `task:next` asks for the list of next steps; `#` starts a comment. Without it: three questions that name no id (which findings first, what would make the strongest finding wrong, where the open ends lead), and the next-steps question with `--actions` |
 | `--expect FILE` | phrases to look for (below) |
 | `--actions` | let the models propose actions, as the workspace setting *Let the model propose actions* does, and score the block they return |
+| `--second-round` | after each answer that proposed actions, tell the model what became of them and ask again (see *The second round* below). Implies `--actions`; it asks up to three times as many times |
 | `--out FOLDER` | where the answers, `results.json` and `summary.md` go; by default a new folder next to the workspace file |
 | `--endpoint URL` | the server; default `http://127.0.0.1:11434/v1` |
 | `--stream` | ask for the answer as it is written. Node gives up on a server that sends nothing for 5 minutes, which a slow answer to a big prompt can do (the failed run then says `UND_ERR_HEADERS_TIMEOUT`); with `--stream` the words keep arriving. The answers and the scores are the same |
@@ -49,11 +51,28 @@ A phrase check is crude on purpose: it is for a number you know, or a claim the 
 
 What it does **not** score is whether the reasoning is good. It narrows a long answer down to the ones worth reading, and the answers are all in the output folder.
 
+## The second round
+
+*Ask for the next batch* in the workspace (see [assistant-actions.md](assistant-actions.md) and [assistant-bounded-runs.md](assistant-bounded-runs.md)) tells the model what became of the actions it proposed and asks the same question again. `--second-round` runs that step by script, so a model can be judged on it without clicking through the page.
+
+For each first answer that holds at least one action Hopline accepts, the tool plays the investigator: the actions that only look (`select`, `ring`, `compare`) are taken as **applied** (they ask for nothing and add no vertex), every other action (`load`, `follow`, `hide`, `suggest`) as **declined**. It writes that as `q<N>-run<K>-earlier.json` (the file `prompt --after` reads, with the proposals Hopline left out and the model's quoted words cut from them) and asks the model twice:
+
+- **told**: the first prompt with the `EARLIER` block, exactly as the workspace would make it (the command-line `prompt --after`);
+- **not told**: the first prompt asked a second time, as it would be if the model were not told. This is the comparison: it shows how often the model repeats itself anyway.
+
+Each answer is scored by the same checks as any other (invented ids, a block Hopline can read) and by three numbers about the first answer:
+
+- **declined (applied) actions proposed again**: of all the actions that were declined (applied) in that model's first answers, how many the second answer proposes once more. The same kind on the same ids, or on some of them (a `select` of three ids that were selected before counts), and for a `follow` in the same direction. A model that reads what it is told should have fewer of these when told than when not told.
+- **new actions**: proposals that match nothing of the first answer. It says the model moved on, not that what it proposed is good.
+- **said nothing more**: an empty list (`{"actions":[]}`), which is how a model ends a run.
+
+The second answers are written to `q<N>-run<K>-round2-told.txt` and `-round2-not-told.txt`, and `summary.md` has a section *Second round*. What the person does here is a script: nothing is loaded, so the evidence is the same in both second prompts, and how an investigator really uses the checklist is not tested. A first answer that proposed no action is not continued. With three runs and a few questions a difference of one or two is a sample.
+
 ## What it writes
 
 - `summary.md`: a table with a row per model (failed runs, cut off, mean seconds, runs with an invented id, phrases held, actions accepted and dropped), a **Failed runs** list (which model, how many, after how many seconds, and why: a model that is not pulled says `model 'x' not found`, a refused connection says so with its code), then a table per question. It is also printed.
 - `results.json`: every run with its numbers.
-- `<model>/q<N>-run<K>.txt`: every answer, as the model wrote it.
+- `<model>/q<N>-run<K>.txt`: every answer, as the model wrote it (with `--second-round` also the `-earlier.json` file and the two second answers of each run that was continued).
 
 It prints counts only, never an id. The answers may hold your real ids, so keep the output folder out of any repository.
 
