@@ -6,8 +6,10 @@
 # difference smaller than the spread from one run to the next, so twelve stay).
 #
 # What took the time in a run that was slow was not the tests: one part spent 31 minutes in "Install the test tools and Firefox" while a package mirror
-# stalled, and the others had finished in nine. So each install step is bounded and tried again (see the loops below), and a part that hangs in the
-# tests themselves is stopped by the time limit of its step.
+# stalled, and the others had finished in nine. So each install step is bounded and tried again by tools/ci_retry.py, and a part that hangs in the
+# tests themselves is stopped by the time limit of its step. The tool also clears what a try that was cut off leaves behind: the first version of the
+# retry was a plain `timeout 240` in a loop, and when a stall really came (2026-12-30) the apt-get of the cut-off try went on holding the package lock,
+# so the second and third try stopped within a second on "Could not get lock" and the part failed without a real second chance.
 #
 # The last job, "Browser tests", passes when every shard passed. It is the one check to make required in the branch rules (Settings > Rules)
 # once the suite has run cleanly for a while; until then the check is shown on a pull request but does not stop a merge. The deploy workflows
@@ -53,28 +55,20 @@ jobs:
       # wider, the Trace bar does not fit on a row and moves its Arrange menu and more into the "..." menu (fitBar), and about sixty tests cannot
       # find their controls. Carlito has the same letter widths as Calibri; fontconfig answers a request for Calibri with it.
       - name: Install the font the pages are drawn with
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           # the runner image also lists other vendors' package sources, and one of them can answer 403 for a moment: that must not fail the run, only a font that cannot be installed
           # (each try is cut off after four minutes: a package mirror that stalls once answers on the next try, and waiting for it took a whole part half an hour)
-          for try in 1 2 3; do
-            sudo timeout 240 apt-get update -qq || echo "apt-get update had errors or ran out of time: going on with the package lists that were read"
-            if sudo timeout 240 apt-get install -y -qq fonts-crosextra-carlito; then break; fi
-            echo "try $try of 3 did not install the font"
-          done
+          python tools/ci_retry.py --apt --limit 240 --what "install the font Carlito" -- sudo sh -c 'apt-get update -qq || echo "apt-get update had errors or ran out of time: going on with the package lists that were read"; apt-get install -y -qq fonts-crosextra-carlito'
           fc-match Calibri
-          fc-list | grep -qi carlito || { echo "::error::The font Carlito could not be installed in three tries"; exit 1; }
+          fc-list | grep -qi carlito || { echo "::error::The font Carlito is not there after the install"; exit 1; }
 
       - name: Install the test tools and Firefox
         timeout-minutes: 15
         run: |
           python -m pip install --quiet pytest pytest-rerunfailures playwright
           # each try is cut off after four minutes and tried again: the download or the packages it needs can stall, and one part once waited half an hour for it
-          for try in 1 2 3; do
-            if timeout 240 python -m playwright install --with-deps firefox; then exit 0; fi
-            echo "try $try of 3 did not install Firefox"
-          done
-          echo "::error::Firefox could not be installed in three tries"; exit 1
+          python tools/ci_retry.py --apt --limit 240 --what "install Firefox" -- python -m playwright install --with-deps firefox
 
       - name: Run this shard
         timeout-minutes: 30                       # a part takes about five minutes; one that hangs is stopped here, not after the 45 of the job

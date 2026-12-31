@@ -124,14 +124,18 @@ def test_the_command_gives_each_shard_its_own_files_and_all_shards_together_give
 
 def test_a_part_cannot_wait_for_hours_on_an_install_that_stalls():
     """One part of a run once spent 31 minutes in the step that installs Firefox while the others finished in nine, and the refresh of the label packs waits for the whole run.
-    So each install step is cut off and tried again, three times, and every step that can hang has a time limit of its own."""
+    So each install step is cut off and tried again, three times, and every step that can hang has a time limit of its own.
+    The tries are made by tools/ci_retry.py and not by a `timeout` in a shell loop: a cut-off try left its apt-get holding the package lock (run of
+    2026-12-30), the next two tries stopped at once on "Could not get lock", and the part failed. --apt is what stops that leftover before the next try."""
     import re
     text = (ROOT / ".github" / "workflows" / "browser-tests.yml").read_text(encoding="utf-8")
     steps = {m.group(1): m.group(2) for m in re.finditer(r"      - name: (.+)\n((?:        .*\n|\n)+)", text)}
     for name in ("Install the font the pages are drawn with", "Install the test tools and Firefox"):
         step = steps[name]
-        assert re.search(r"for try in 1 2 3; do", step) and "timeout 240 " in step, name + ": each try is cut off after four minutes and there are three"
+        assert re.search(r"python tools/ci_retry\.py --apt --limit 240 --what \"[^\"]+\" -- ", step), name + ": each try is cut off after four minutes, and the leftover of a cut-off try is cleared"
+        assert "for try in" not in step and "timeout 240 " not in step, name + ": and the plain `timeout` loop that left the package lock held is not back"
         assert re.search(r"timeout-minutes: (\d+)", step) and int(re.search(r"timeout-minutes: (\d+)", step).group(1)) <= 15, name + ": and the step has a limit as well"
-        assert "::error::" in step and "exit 1" in step, name + ": three failed tries fail the part and say why"
+    assert "fc-list | grep -qi carlito" in steps["Install the font the pages are drawn with"], "the font is checked to be there after the install"
+    assert (ROOT / "tools" / "ci_retry.py").is_file(), "the tool the steps call exists"
     run = steps["Run this shard"]
     assert int(re.search(r"timeout-minutes: (\d+)", run).group(1)) < int(re.search(r"timeout-minutes: (\d+)", text).group(1)), "a part that hangs in the tests is stopped before the job's own limit"
