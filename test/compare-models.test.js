@@ -50,7 +50,7 @@ const server = http.createServer((req, res) => {
   let body = ''; req.on('data', (c) => { body += c; });
   req.on('end', () => {
     const b = JSON.parse(body), user = b.messages[1].content, next = user.indexOf('TASK: Next steps') >= 0;
-    seen.push({ model: b.model, user: user, system: b.messages[0].content, temperature: b.temperature, stream: b.stream === true, usage: !!(b.stream_options && b.stream_options.include_usage) });
+    seen.push({ model: b.model, user: user, system: b.messages[0].content, temperature: b.temperature, reasoning: b.reasoning_effort, stream: b.stream === true, usage: !!(b.stream_options && b.stream_options.include_usage) });
     res.streaming = b.stream === true;
     const quiet = { ponderer: ['length', 'reasoning', 'z'.repeat(300)], ponderer2: ['stop', 'reasoning_content', 'z'.repeat(120)], full: ['max_tokens'], blank: ['stop'], silent: [null] }[b.model];
     if (quiet || (b.model === 'halfway' && user.indexOf('<<EARLIER') >= 0)) {                      // no text at all: what the server says about why
@@ -332,6 +332,28 @@ test('a second round without text is listed among the failures with its reason',
   assert.match(md, /- \*\*halfway\*\* \(second round, told\): 1 run, after [\d.]+ s on average: the model sent no text: it ran out of room while still thinking/);
   assert.ok(!/second round, not told\): /.test(md), 'the side that answered is not listed');
   assert.match(r.stderr, /round 2: told FAILED: the model sent no text: it ran out of room/);
+});
+
+test('--reasoning is sent with every request, the second round too, and only when asked for', async () => {
+  await listening;
+  const q = path.join(dir, 'reasonq.txt'); fs.writeFileSync(q, 'task:next\n');
+  const go = async (name, extra) => {
+    seen.length = 0;
+    const r = await tool([FILE, '--models', 'learner', '--questions', q, '--second-round', '--out', path.join(dir, name), '--endpoint', BASE].concat(extra));
+    assert.equal(r.code, 0, r.stderr);
+    return { sent: seen.map((x) => x.reasoning), temperature: seen[0].temperature, info: JSON.parse(fs.readFileSync(path.join(dir, name, 'results.json'), 'utf8')).info, md: r.stdout };
+  };
+  const own = await go('outre0', []), low = await go('outre1', ['--reasoning', 'low']), none = await go('outre2', ['--reasoning', 'none', '--stream']);
+  assert.deepEqual(own.sent, [undefined, undefined, undefined], 'without the option the request does not name it'); assert.equal(own.info.reasoning, null);
+  assert.deepEqual(low.sent, ['low', 'low', 'low'], 'the first answer, told and not told'); assert.equal(low.info.reasoning, 'low'); assert.equal(low.temperature, 0.2, 'the temperature stays');
+  assert.deepEqual(none.sent, ['none', 'none', 'none']);
+  assert.match(own.md, /Reasoning: the model's own setting\./); assert.match(low.md, /Reasoning: `low` asked for\./);
+  seen.length = 0;
+  for (const bad of ['lots', '', 'LOW']) {
+    const r = await tool([FILE, '--models', 'learner', '--reasoning', bad, '--endpoint', BASE]);
+    assert.equal(r.code, 2); assert.match(r.stderr, /--reasoning is one of none, low, medium, high\./);
+  }
+  assert.equal(seen.length, 0, 'a level that does not exist asks nothing');
 });
 
 // ---- the second round ---------------------------------------------------------------------------------------------------------------------

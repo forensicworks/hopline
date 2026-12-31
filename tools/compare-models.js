@@ -49,6 +49,7 @@ function usage() {
     '  --max-rows N        pattern rows in the prompt (default 60, as in the workspace)',
     '  --timeout-min N     give up on one answer after N minutes (default 10)',
     '  --temperature X     the sampling temperature (default: the workspace\'s, 0.2)',
+    '  --reasoning LEVEL   how much a thinking model may think: none, low, medium or high (default: not sent, the model\'s own setting). The server decides what a model makes of it',
     '  --second-round      after each answer that proposed actions, tell the model what became of them (select, ring and compare taken as applied, every other action as declined) and ask again;\n'
     + '                      the same question asked again, not told, is the comparison. Implies --actions. It makes up to three times as many requests.',
     '  --stream            ask for the answer as it is written: Node gives up on a server that sends nothing for 5 minutes, which a slow answer to a big prompt can do',
@@ -60,7 +61,7 @@ function usage() {
 }
 
 function parseArgs(argv) {
-  var out = { _: [], flags: {} }, valued = { '--models': 1, '--endpoint': 1, '--questions': 1, '--expect': 1, '--runs': 1, '--out': 1, '--max-rows': 1, '--timeout-min': 1, '--temperature': 1, '--retries': 1, '--retry-wait': 1 };
+  var out = { _: [], flags: {} }, valued = { '--models': 1, '--endpoint': 1, '--questions': 1, '--expect': 1, '--runs': 1, '--out': 1, '--max-rows': 1, '--timeout-min': 1, '--temperature': 1, '--reasoning': 1, '--retries': 1, '--retry-wait': 1 };
   for (var i = 0; i < argv.length; i++) {
     var a = argv[i];
     if (a.slice(0, 2) !== '--') { out._.push(a); continue; }
@@ -70,6 +71,7 @@ function parseArgs(argv) {
   }
   return out;
 }
+var REASONING = ['none', 'low', 'medium', 'high'];
 function intFlag(args, name, def, min, max) {
   if (args.flags[name] == null) return def;
   var n = Number(args.flags[name]);
@@ -181,11 +183,12 @@ async function readStream(res) {
 }
 
 /** One question to one model. Resolves to { text, cut, reply } or rejects with a message in words (with .retryable on a connection that failed, and .reply on an answer without text). */
-async function askModel(base, model, p, timeoutMs, temperature, stream) {
+async function askModel(base, model, p, timeoutMs, temperature, stream, reasoning) {
   var req = AS.chatRequest({ base: base, model: model, system: p.system, user: p.user });
-  if (temperature != null || stream) {
+  if (temperature != null || stream || reasoning) {
     var b = JSON.parse(req.init.body);
     if (temperature != null) b.temperature = temperature;
+    if (reasoning) b.reasoning_effort = reasoning;
     if (stream) { b.stream = true; b.stream_options = { include_usage: true }; }        // without it a streamed reply does not say how many tokens it took
     req.init.body = JSON.stringify(b);
   }
@@ -340,7 +343,7 @@ function summaryMarkdown(info, totals, perQuestion, failures) {
       .concat(info.expect ? [t.phrases ? t.phrases.held + ' of ' + t.phrases.of : '-'] : [])
       .concat(withActions ? [t.actions.runsWithABlock + ' of ' + t.actions.of, t.actions.runsWithABadBlock, t.actions.accepted + ' / ' + t.actions.dropped] : []);
   });
-  var md = ['# Model comparison', '', 'Made ' + info.generated + ' with the workspace file `' + info.workspace + '`, ' + info.questions.length + ' questions, ' + info.runs + ' run' + (info.runs === 1 ? '' : 's') + ' each, ' + info.endpoint + '.',
+  var md = ['# Model comparison', '', 'Made ' + info.generated + ' with the workspace file `' + info.workspace + '`, ' + info.questions.length + ' questions, ' + info.runs + ' run' + (info.runs === 1 ? '' : 's') + ' each, ' + info.endpoint + '. Reasoning: ' + (info.reasoning ? '`' + info.reasoning + '` asked for' : 'the model\'s own setting') + '.',
             'About ' + info.promptTokens + ' tokens in the largest prompt (an estimate)' + (info.serverPromptTokens ? '; the server counted up to ' + info.serverPromptTokens : '') + '.', '', table(rows, head), '', failures || '',
             '## How to read it', '',
             '- **runs with an invented id**: an answer cited a transaction id or address that is not in the workspace (made up or garbled: the most serious slip in a forensic answer). **copy slips** are the ones one or two characters from a real id.',
@@ -402,6 +405,8 @@ async function main() {
   var runs = intFlag(args, 'runs', 1, 1, 20), maxRows = intFlag(args, 'max-rows', 60, 5, 400), timeoutMs = intFlag(args, 'timeout-min', 10, 1, 120) * 60000;
   var temperature = args.flags.temperature == null ? null : Number(args.flags.temperature);
   if (temperature != null && !(temperature >= 0 && temperature <= 2)) fail('--temperature is a number from 0 to 2.');
+  var reasoning = args.flags.reasoning == null ? null : args.flags.reasoning;
+  if (reasoning !== null && REASONING.indexOf(reasoning) < 0) fail('--reasoning is one of ' + REASONING.join(', ') + '.');
   var retries = intFlag(args, 'retries', 0, 0, 5), retryWait = intFlag(args, 'retry-wait', 5, 0, 60), stream = args.flags.stream === true;
   var secondRound = args.flags['second-round'] === true;
   var withActions = args.flags.actions === true || secondRound, questions = readQuestions(args.flags.questions, withActions), expect = readExpect(args.flags.expect);
@@ -425,7 +430,7 @@ async function main() {
     var ans, attempts = 0;
     for (;;) {
       attempts++;
-      try { ans = await askModel(ep.base, model, p, timeoutMs, temperature, stream); break; }
+      try { ans = await askModel(ep.base, model, p, timeoutMs, temperature, stream, reasoning); break; }
       catch (e) {
         if (!(e && e.retryable && attempts <= retries)) throw e;
         note('  ' + model + ' ' + label + ': ' + e.message + '; asking again in ' + retryWait + ' s (' + attempts + ' of ' + retries + ')');
@@ -488,7 +493,7 @@ async function main() {
   }
 
   var counted = [].concat.apply([], results.map(function (r) { return [r, r.second && r.second.told, r.second && r.second.notTold]; })).map(function (x) { return (x && x.reply && x.reply.promptTokens) || 0; });
-  var info = { generated: new Date().toISOString(), workspace: path.basename(ws), endpoint: ep.base, runs: runs, stream: stream, retries: retries, actions: anyActions, secondRound: secondRound, expect: !!args.flags.expect, promptTokens: promptTokens, serverPromptTokens: Math.max.apply(null, counted) || null,
+  var info = { generated: new Date().toISOString(), workspace: path.basename(ws), endpoint: ep.base, runs: runs, stream: stream, reasoning: reasoning, retries: retries, actions: anyActions, secondRound: secondRound, expect: !!args.flags.expect, promptTokens: promptTokens, serverPromptTokens: Math.max.apply(null, counted) || null,
                questions: questions.map(function (q, i) { return { n: i + 1, task: q.task, question: q.question || null }; }) };
   var totals = summarise(results, models, anyActions);
   if (secondRound) totals.forEach(function (t) { t.second = secondTotals(results, t.model); });

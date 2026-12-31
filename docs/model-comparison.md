@@ -29,7 +29,19 @@ The models are asked one after the other, each question `--runs` times (the defa
 | `--endpoint URL` | the server; default `http://127.0.0.1:11434/v1` |
 | `--stream` | ask for the answer as it is written. Node gives up on a server that sends nothing for 5 minutes, which a slow answer to a big prompt can do (the failed run then says `UND_ERR_HEADERS_TIMEOUT`); with `--stream` the words keep arriving. The answers and the scores are the same |
 | `--retries N`, `--retry-wait S` | ask again, up to N times (0 to 5, default 0), after S seconds (default 5), when the connection to the server fails (refused or dropped, for example while it loads a model). Not after a timeout or an error the server sent |
+| `--reasoning LEVEL` | how much a thinking model may think: `none`, `low`, `medium` or `high`, sent as `reasoning_effort` with every request. Without it nothing is sent and the model's own setting applies (see *Limiting the thinking* below) |
 | `--max-rows N`, `--timeout-min N`, `--temperature X` | pattern rows in the prompt (60, as in the workspace), minutes to wait for one answer (10), sampling temperature (the workspace's, 0.2) |
+
+## Limiting the thinking
+
+A model that thinks can fill the whole context window before it writes a word of its answer; the run then fails with `it ran out of room while still thinking`. `--reasoning low` asks for less thinking. Run the same questions with and without it, and compare the failed runs, the invented ids and the answers themselves: less thinking may also mean a poorer answer.
+
+```sh
+node tools/compare-models.js workspace.json --models gpt-oss:20b --runs 3 --actions --stream
+node tools/compare-models.js workspace.json --models gpt-oss:20b --runs 3 --actions --stream --reasoning low
+```
+
+What a level does is up to the server and the model. [Ollama's documentation](https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx) says that a level a model does not know falls back to the model's default, that a model which can only switch its thinking on or off takes any level as on and only `none` as off, and that gpt-oss cannot stop thinking, so `none` means `low` there. Neither case is an error, so look at the characters of thinking (`reply` in `results.json`) to see whether a level changed anything. `summary.md` says which level was asked for.
 
 ## What is scored
 
