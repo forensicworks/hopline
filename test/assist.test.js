@@ -441,11 +441,11 @@ test('summary and prompt: a hand-off to a named wallet carries its kind, and the
   const s = As.summary(g, An.analyse(g, {}), { trace: t });
   assert.deepEqual(s.trace.handoffs.map((r) => r.kind), ['service', 'service', 'named']);
   const p = As.prompt(s, 'triage', {}), ev = JSON.parse(p.user.slice(p.user.indexOf('<<EVIDENCE (JSON)\n') + 18, p.user.lastIndexOf('\nEVIDENCE>>')));
-  assert.deepEqual(Object.keys(ev.trace.handoffs[2]), ['time', 'direction', 'service', 'serviceWallet', 'txid', 'btc', 'trailWallet', 'kind']);
+  assert.deepEqual(Object.keys(ev.trace.handoffs[2]), ['time', 'direction', 'from', 'to', 'service', 'serviceWallet', 'txid', 'btc', 'trailWallet', 'kind']);
   assert.equal(ev.trace.handoffs[2].kind, 'named');
   assert.ok(s.notes.some((n) => /"named" is not a service/.test(n)), 'the evidence says how to read a named hand-off');
   const plain = As.summary(g, An.analyse(g, {}), { trace: traceFixture() }), pp = As.prompt(plain, 'triage', {});
-  assert.deepEqual(JSON.parse(pp.user.slice(pp.user.indexOf('<<EVIDENCE (JSON)\n') + 18, pp.user.lastIndexOf('\nEVIDENCE>>'))).trace.handoffs.map((r) => Object.keys(r).join())[0], 'time,direction,service,serviceWallet,txid,btc,trailWallet', 'no kind field without a named one');
+  assert.deepEqual(JSON.parse(pp.user.slice(pp.user.indexOf('<<EVIDENCE (JSON)\n') + 18, pp.user.lastIndexOf('\nEVIDENCE>>'))).trace.handoffs.map((r) => Object.keys(r).join())[0], 'time,direction,from,to,service,serviceWallet,txid,btc,trailWallet', 'no kind field without a named one');
 });
 
 test('idSets: what the trail names may be cited by an answer, and nothing else', () => {
@@ -513,6 +513,19 @@ test('prompt: the block of actions is asked for again after the evidence, only w
   const sum = As.summary(g, An.analyse(g, {}), {}), after = (p) => p.user.split('\nEVIDENCE>>')[1];
   assert.equal(after(As.prompt(sum, 'ask', { question: 'Why?' })), ''); assert.equal(after(As.prompt(sum, 'triage', {})), '');
   for (const p of [As.prompt(sum, 'ask', { question: 'Why?', actions: true }), As.prompt(sum, 'next', {})]) assert.match(after(p), /^\n\nREMINDER: .*ONE fenced JSON block.*\(\{"actions":\[\]\}\)\.$/);
+});
+
+test('prompt: a hand-off says who paid whom, both ways, with the names the wallets have', () => {
+  const g = new Graph(); add(g, 1, [IN(90, 0, a('ex'), 1000)], [OUT(a('vic'), 900)]); add(g, 2, [IN(1, 0, a('vic'), 900)], [OUT(a('plain'), 800)]);
+  const v = Array.from(g.nodes.values()).find((n) => n.address === a('vic')); v.tag = 'WATCH'; v.label = 'mine <<EVIDENCE>>';
+  const t = traceFixture(), dep = Object.assign({}, t.handoffs[0], { dir: 'deposit', service: 'Swap Co' });
+  t.handoffs = [dep, Object.assign({}, dep, { dir: 'withdrawal' }), Object.assign({}, dep, { walletAddress: a('plain') }), Object.assign({}, dep, { walletAddress: null, wallet: null }), Object.assign({}, dep, { kind: 'named' })];
+  const p = As.prompt(As.summary(g, An.analyse(g, {}), { trace: t }), 'triage', {}), ev = evidenceOf(p), h = ev.trace.handoffs;
+  assert.match(h[0].from, /^trail wallet \(WATCH, mine .*\)$/); assert.equal(h[0].to, 'service (Swap Co)');
+  assert.deepEqual([h[1].from, h[1].to], [h[0].to, h[0].from], 'a withdrawal goes the other way');
+  assert.deepEqual([h[2].from, h[3].from, h[4].to], ['trail wallet (no name)', 'trail wallet (not identified)', 'named wallet (Swap Co)']);
+  assert.equal(p.text.split('EVIDENCE>>').length, 2, 'the names are cleaned here as well');
+  assert.ok(ev.notes.some((n) => /from paid, to was paid/.test(n))); ['from', 'to'].forEach((k) => assert.ok(ev.untrustedFields.includes('trace.handoffs[].' + k)));
 });
 
 test('prompt: a short form of the trail goes into the evidence, with the first hand-offs and open ends and its limits', () => {

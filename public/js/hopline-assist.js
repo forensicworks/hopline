@@ -46,7 +46,7 @@
     'A peel chain is a shape; ordinary wallets that pay from a single coin produce the same shape.',
     'Common-input clusters join addresses spent together; a CoinJoin, a PayJoin, a shared custodial wallet or a multisig breaks that assumption.',
     'A cluster with serviceSweep: true was joined (at least partly) by a SWEEP: its addresses are probably a service\'s deposit addresses. Their owner is the service. Two wallets that paid into such a cluster, or whose coins went into the same sweep, are not thereby the same person, and the shared destination is weak evidence of a shared owner.',
-    'In a hand-off row, serviceWallet is the service\'s own wallet and trailWallet is the wallet on the trail\'s side of the hand-off (the one that paid a deposit, or received a withdrawal): never call trailWallet a service wallet. When it has a tag or a label they stand next to it (trailWalletTag, trailWalletLabel): call it by those, never by the name of the service. startingPoints, when there are several, are the places the investigator began the trail from, often one for each case.',
+    'In a hand-off row, from and to say which way the money went: from paid, to was paid. A deposit goes from the trail to the service, a withdrawal from the service to the trail: never tell it the other way round. serviceWallet is the service\'s own wallet and trailWallet is the wallet on the trail\'s side of the hand-off (the one that paid a deposit, or received a withdrawal): never call trailWallet a service wallet. When it has a tag or a label they stand next to it (trailWalletTag, trailWalletLabel): call it by those, never by the name of the service. startingPoints, when there are several, are the places the investigator began the trail from, often one for each case.',
     'A name or label on a wallet is somebody\'s claim, not a fact. Its source is named where it is known.',
     'When a wallet has known.listsDisagree, the lists that name it do not agree (on what kind of service it is, or on its name): say so, name the lists, and do not pick one of them as the truth.',
     'Only what was loaded is analysed: a transaction that was not loaded is not in the evidence, so absence here is not absence on the chain.',
@@ -55,7 +55,7 @@
   var NOTE_BY = 'A wallet whose row has noteBy has a note that includes words a language model wrote and the analyst kept. They are not an independent source: do not count them as support for what they say.';
   var NOTE_DEPOSITS = 'The deposits block sorts the inputs of each transaction that put traced money into a named service by where the coin came from, as far as the loaded transactions tell. fromStart: all of the coin is money from the starting points of the trail. mayInclude: the coin may hold some of it, between least and most, and nothing says how much. noneFound: the transaction that made the coin was looked at and no money of the starting points was found behind it in what is loaded, which is not proof that it came from elsewhere (searchStoppedShort counts the inputs whose search ended before the loaded transactions did). notLookedAt: the transaction that made the coin is not loaded, so NOTHING is known about it: never say that it is not from the case, that it is somebody else\'s money, or what share of the deposit it is. A group that is not listed has no inputs. toLookFurther counts the transactions nobody has looked at nearest to the deposit and names the largest of them, which can be loaded. The other inputs of a service\'s deposit sweep are usually other customers\', so sharing it links nobody.';
   var UNTRUSTED_DEPOSITS = ['deposits.rows[].service', 'deposits.rows[].namedInputWallets[].label'];
-  var UNTRUSTED_NAMES = ['trace.startingPoints[].tag', 'trace.startingPoints[].label', 'trace.handoffs[].trailWalletTag', 'trace.handoffs[].trailWalletLabel',
+  var UNTRUSTED_NAMES = ['trace.startingPoints[].tag', 'trace.startingPoints[].label', 'trace.handoffs[].from', 'trace.handoffs[].to', 'trace.handoffs[].trailWalletTag', 'trace.handoffs[].trailWalletLabel',
     'trace.openEnds.next.namedWalletsReached[].name', 'trace.openEnds.prev.namedWalletsReached[].name'];          // the tags and labels a prompt repeats next to an address
   var UNTRUSTED_DEPOSIT_NAMES = ['deposits.rows[].*.largest[].tag', 'deposits.rows[].*.largest[].label'];
   var UNTRUSTED_LINK_NAMES = ['A', 'B'].reduce(function (l, x) { return l.concat(['startingPoint' + x + '.tag', 'startingPoint' + x + '.label', 'pairs[].groupOfTransaction' + x + 'Tag', 'pairs[].groupOfTransaction' + x + 'Label']); }, [])
@@ -555,8 +555,15 @@
                rows: x.rows.slice(0, 8).map(endRow) };
     }
     return { reference: t.reference, referenceKind: t.referenceKind, referenceName: t.referenceName || undefined, startingPoints: t.startingPoints && t.startingPoints.length > 1 ? t.startingPoints : undefined,
-             handoffs: t.handoffs.slice(0, 12).map(function (r) { var row = { time: r.timeText, direction: r.direction, service: r.service, serviceWallet: r.serviceWallet, txid: r.txid, btc: btc(r.sats), trailWallet: r.walletBeforeOrAfter }; nameNextTo(row, 'trailWallet', who); if (named) row.kind = r.kind; return row; }),
+             handoffs: t.handoffs.slice(0, 12).map(function (r) { var ends = fromTo(r, who), row = { time: r.timeText, direction: r.direction, from: ends[0], to: ends[1], service: r.service, serviceWallet: r.serviceWallet, txid: r.txid, btc: btc(r.sats), trailWallet: r.walletBeforeOrAfter }; nameNextTo(row, 'trailWallet', who); if (named) row.kind = r.kind; return row; }),
              openEnds: { next: side(t.openEnds.next), prev: side(t.openEnds.prev) }, openEndsRule: ENDS_RULE, openEndKinds: END_KINDS };
+  }
+
+  /** Who paid and who was paid in a hand-off, in words: "deposit" alone was read as money the service paid out. The addresses stand in their own fields. */
+  function fromTo(r, who) {
+    var w = r.walletBeforeOrAfter ? who(r.walletBeforeOrAfter) : null, name = w && [w.tag, w.label].filter(Boolean).join(', ');
+    var trail = 'trail wallet (' + (!w ? 'not identified' : name || 'no name') + ')', service = (r.kind === 'named' ? 'named wallet (' : 'service (') + r.service + ')';
+    return r.direction === 'withdrawal' ? [service, trail] : [trail, service];
   }
 
   /** The tag and label of the wallet in row[field], written next to it (fieldTag, fieldLabel): a bare address beside a service's name was read as the service's own wallet. */

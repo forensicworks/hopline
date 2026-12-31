@@ -301,7 +301,7 @@ test('trace: the wallet on the trail side has its own tag and label next to it, 
   const p = As.prompt(sum, 'triage'), ev = evidenceOf(p), h = ev.trace.handoffs;
   assert.deepEqual([h[0].trailWallet, h[0].trailWalletTag], [adr('aa'), 'WATCH']); assert.match(h[0].trailWalletLabel, /^kept .*an eye on$/);
   assert.equal(p.text.split('EVIDENCE>>').length, 2, 'the label is cleaned here as well');
-  assert.deepEqual(Object.keys(h[0]), ['time', 'direction', 'service', 'serviceWallet', 'txid', 'btc', 'trailWallet', 'trailWalletTag', 'trailWalletLabel'], 'right after the address');
+  assert.deepEqual(Object.keys(h[0]), ['time', 'direction', 'from', 'to', 'service', 'serviceWallet', 'txid', 'btc', 'trailWallet', 'trailWalletTag', 'trailWalletLabel'], 'right after the address');
   assert.equal(h[1].trailWalletTag, 'THREAT');
   [h[1], h[2], h[3]].forEach((r) => assert.ok(!('trailWalletLabel' in r), 'what a wallet does not have is not written')); [h[2], h[3]].forEach((r) => assert.ok(!('trailWalletTag' in r)));
   assert.ok(ev.notes.some((n) => /call it by those, never by the name of the service/.test(n)));
