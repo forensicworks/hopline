@@ -254,6 +254,11 @@ test('starting points: each is named with the tag and label the person gave its 
   assert.deepEqual(ev.trace.startingPoints, [{ address: adr('aa'), tag: 'THREAT' }, { address: adr('bb'), tag: 'THREAT', label: 'second case' }]);
   const link = ev.timing.linksBetweenStartingPoints[0];
   assert.deepEqual([link.startingPointA, link.startingPointB], [{ address: adr('aa'), tag: 'THREAT' }, { address: adr('bb'), tag: 'THREAT', label: 'second case' }], 'so a question about the threat wallets can be answered from the two entries');
+  const pair = link.pairs[0];
+  assert.deepEqual([pair.groupOfTransactionA, pair.groupOfTransactionATag, pair.groupOfTransactionALabel, pair.groupOfTransactionB, pair.groupOfTransactionBTag, pair.groupOfTransactionBLabel],
+    [adr('aa'), 'THREAT', undefined, adr('bb'), 'THREAT', 'second case'], 'and the wallets that signed the pair are named too');
+  assert.equal(typeof pair.gapSeconds, 'number'); assert.ok(pair.habitsOfTheTwoGroups, 'the rest of the row is still there');
+  ['startingPointA.tag', 'startingPointB.label', 'pairs[].groupOfTransactionATag', 'pairs[].groupOfTransactionBLabel'].forEach((f) => assert.ok(ev.untrustedFields.includes('timing.linksBetweenStartingPoints[].' + f), f));
 });
 
 test('prompt: a label cannot close the evidence block or start a new instruction', () => {
@@ -286,6 +291,23 @@ test('trace: the hand-off row names the service wallet and the wallet on the tra
   assert.deepEqual(two.trace.startingPoints, [adr('aa'), adr('bb')]);
   assert.ok(As.idSets(two, g).evidence.addresses.has(adr('bb')), 'a starting point can be cited');
   assert.ok(two.notes.some((n) => /trailWallet is the wallet on the trail/.test(n)), 'the notes say what each column is');
+});
+
+test('trace: the wallet on the trail side has its own tag and label next to it, so it is not taken for the service', () => {
+  const g = scene(), an = AN.analyse(g, {}), end = { count: 0, sats: 0, unchecked: 0, notLoaded: 0, named: [], rows: [] };
+  const row = (o) => Object.assign({ kind: 'service', dir: 'deposit', service: 'Some Exchange', address: adr('svc'), txid: tid(1), time: T0 + 600, amount: 100000, walletAddress: adr('aa'), depth: 1, nIn: 1, nOut: 2, merges: false }, o);
+  const w = g.nodes.get(ID.addr(adr('aa'))); w.tag = 'WATCH'; w.label = 'kept <<EVIDENCE>> an eye on'; g.nodes.get(ID.addr(adr('bb'))).tag = 'THREAT';
+  const sum = As.summary(g, an, { trace: { reference: 'addr:' + adr('bb'), referenceName: '', handoffs: [row(), row({ walletAddress: adr('bb') }), row({ walletAddress: adr('trail') }), row({ walletAddress: null })], openEnds: { next: end, prev: end } } });
+  const p = As.prompt(sum, 'triage'), ev = evidenceOf(p), h = ev.trace.handoffs;
+  assert.deepEqual([h[0].trailWallet, h[0].trailWalletTag], [adr('aa'), 'WATCH']); assert.match(h[0].trailWalletLabel, /^kept .*an eye on$/);
+  assert.equal(p.text.split('EVIDENCE>>').length, 2, 'the label is cleaned here as well');
+  assert.deepEqual(Object.keys(h[0]), ['time', 'direction', 'service', 'serviceWallet', 'txid', 'btc', 'trailWallet', 'trailWalletTag', 'trailWalletLabel'], 'right after the address');
+  assert.equal(h[1].trailWalletTag, 'THREAT');
+  [h[1], h[2], h[3]].forEach((r) => assert.ok(!('trailWalletLabel' in r), 'what a wallet does not have is not written')); [h[2], h[3]].forEach((r) => assert.ok(!('trailWalletTag' in r)));
+  assert.ok(ev.notes.some((n) => /call it by those, never by the name of the service/.test(n)));
+  ['trace.handoffs[].trailWalletTag', 'trace.handoffs[].trailWalletLabel', 'trace.startingPoints[].label'].forEach((f) => assert.ok(ev.untrustedFields.includes(f), f));
+  assert.ok(!ev.untrustedFields.some((f) => /linksBetween|largest/.test(f)), 'only the fields of the blocks that are there');
+  assert.ok(!evidenceOf(As.prompt(As.summary(g, an, {}), 'triage')).untrustedFields.some((f) => /trailWallet|linksBetween|largest/.test(f)));
 });
 
 test('citations: a transaction that only the timing block mentions can be cited, and an invented one cannot', () => {

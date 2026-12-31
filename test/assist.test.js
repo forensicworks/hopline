@@ -639,6 +639,16 @@ test('deposits: the prompt has them in BTC with the two largest wallets of a gro
   assert.equal(p.shown.deposits, 1);
 });
 
+test('deposits: a wallet that paid in has its tag and label next to its address', () => {
+  const s0 = scene(), known = Array.from(s0.g.nodes.values()).find((n) => n.address);
+  known.tag = 'WATCH'; known.label = 'the watched one';
+  const d = depositFixture(5); d.trail.top[0].address = known.address;
+  const ev = evidenceOf(As.prompt(sum(s0, { deposits: { items: [d], more: 0 } }), 'triage', {}));
+  assert.deepEqual(ev.deposits.rows[0].fromStart.largest, [{ address: known.address, tag: 'WATCH', label: 'the watched one', btc: 0.000004 }]);
+  assert.deepEqual(Object.keys(ev.deposits.rows[0].notLookedAt.largest[0]), ['address', 'btc'], 'a wallet with no name has none');
+  assert.ok(ev.untrustedFields.includes('deposits.rows[].*.largest[].label') && !ev.untrustedFields.some((f) => /trailWallet/.test(f)));
+});
+
 test('deposits: with none the prompt is the one it was, with no block, no note and no extra untrusted fields', () => {
   for (const none of [undefined, null, { items: [], more: 0 }]) {
     const s = sum(scene(), { deposits: none }), p = As.prompt(s, 'triage', {});
