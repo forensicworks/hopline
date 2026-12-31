@@ -46,7 +46,7 @@
     'A peel chain is a shape; ordinary wallets that pay from a single coin produce the same shape.',
     'Common-input clusters join addresses spent together; a CoinJoin, a PayJoin, a shared custodial wallet or a multisig breaks that assumption.',
     'A cluster with serviceSweep: true was joined (at least partly) by a SWEEP: its addresses are probably a service\'s deposit addresses. Their owner is the service. Two wallets that paid into such a cluster, or whose coins went into the same sweep, are not thereby the same person, and the shared destination is weak evidence of a shared owner.',
-    'In a hand-off row, serviceWallet is the service\'s own wallet and trailWallet is the wallet on the trail\'s side of the hand-off (the one that paid a deposit, or received a withdrawal): never call trailWallet a service wallet. startingPoints, when there are several, are the places the investigator began the trail from, often one for each case.',
+    'In a hand-off row, serviceWallet is the service\'s own wallet and trailWallet is the wallet on the trail\'s side of the hand-off (the one that paid a deposit, or received a withdrawal): never call trailWallet a service wallet. When it has a tag or a label they stand next to it (trailWalletTag, trailWalletLabel): call it by those, never by the name of the service. startingPoints, when there are several, are the places the investigator began the trail from, often one for each case.',
     'A name or label on a wallet is somebody\'s claim, not a fact. Its source is named where it is known.',
     'When a wallet has known.listsDisagree, the lists that name it do not agree (on what kind of service it is, or on its name): say so, name the lists, and do not pick one of them as the truth.',
     'Only what was loaded is analysed: a transaction that was not loaded is not in the evidence, so absence here is not absence on the chain.',
@@ -55,6 +55,10 @@
   var NOTE_BY = 'A wallet whose row has noteBy has a note that includes words a language model wrote and the analyst kept. They are not an independent source: do not count them as support for what they say.';
   var NOTE_DEPOSITS = 'The deposits block sorts the inputs of each transaction that put traced money into a named service by where the coin came from, as far as the loaded transactions tell. fromStart: all of the coin is money from the starting points of the trail. mayInclude: the coin may hold some of it, between least and most, and nothing says how much. noneFound: the transaction that made the coin was looked at and no money of the starting points was found behind it in what is loaded, which is not proof that it came from elsewhere (searchStoppedShort counts the inputs whose search ended before the loaded transactions did). notLookedAt: the transaction that made the coin is not loaded, so NOTHING is known about it: never say that it is not from the case, that it is somebody else\'s money, or what share of the deposit it is. A group that is not listed has no inputs. toLookFurther counts the transactions nobody has looked at nearest to the deposit and names the largest of them, which can be loaded. The other inputs of a service\'s deposit sweep are usually other customers\', so sharing it links nobody.';
   var UNTRUSTED_DEPOSITS = ['deposits.rows[].service', 'deposits.rows[].namedInputWallets[].label'];
+  var UNTRUSTED_NAMES = ['trace.startingPoints[].tag', 'trace.startingPoints[].label', 'trace.handoffs[].trailWalletTag', 'trace.handoffs[].trailWalletLabel'];          // the tags and labels a prompt repeats next to an address
+  var UNTRUSTED_DEPOSIT_NAMES = ['deposits.rows[].*.largest[].tag', 'deposits.rows[].*.largest[].label'];
+  var UNTRUSTED_LINK_NAMES = ['A', 'B'].reduce(function (l, x) { return l.concat(['startingPoint' + x + '.tag', 'startingPoint' + x + '.label', 'pairs[].groupOfTransaction' + x + 'Tag', 'pairs[].groupOfTransaction' + x + 'Label']); }, [])
+    .map(function (f) { return 'timing.linksBetweenStartingPoints[].' + f; });
   var UNTRUSTED = ['wallets[].label', 'wallets[].tag', 'wallets[].note', 'wallets[].noteBy', 'wallets[].known.name', 'wallets[].known.category', 'wallets[].known.listsDisagree', 'wallets[].known.source', 'wallets[].known.licence', 'wallets[].known.attribution', 'wallets[].known.asOf', 'wallets[].known.url', 'trace.referenceName', 'trace.handoffs[].service', 'trace.openEnds.next.named[].label', 'trace.openEnds.prev.named[].label', 'timing.habits.groups[].label', 'timing.firstSeen.rows[].relay'];
 
   // ---- small helpers ----------------------------------------------------------------------------
@@ -515,7 +519,7 @@
   };
 
   /** The trail cut down for a prompt: the first hand-offs and the first few open ends of each side. */
-  function compactTrace(t, limits) {
+  function compactTrace(t, limits, who) {
     var named = t.handoffs.some(function (r) { return r.kind === 'named'; });                     // a kind column only when a named wallet is among the rows
     if (t.handoffs.length > 12) limits.push('Only the first 12 of ' + t.handoffsTotal + (named ? ' hand-offs' : ' service hand-offs') + ' are in this prompt.');
   /** What each kind of open end in the prompt means, and what to do about it (the same words in every prompt that has a trail). */
@@ -542,9 +546,12 @@
                rows: x.rows.slice(0, 8).map(endRow) };
     }
     return { reference: t.reference, referenceKind: t.referenceKind, referenceName: t.referenceName || undefined, startingPoints: t.startingPoints && t.startingPoints.length > 1 ? t.startingPoints : undefined,
-             handoffs: t.handoffs.slice(0, 12).map(function (r) { var row = { time: r.timeText, direction: r.direction, service: r.service, serviceWallet: r.serviceWallet, txid: r.txid, btc: btc(r.sats), trailWallet: r.walletBeforeOrAfter }; if (named) row.kind = r.kind; return row; }),
+             handoffs: t.handoffs.slice(0, 12).map(function (r) { var row = { time: r.timeText, direction: r.direction, service: r.service, serviceWallet: r.serviceWallet, txid: r.txid, btc: btc(r.sats), trailWallet: r.walletBeforeOrAfter }; nameNextTo(row, 'trailWallet', who); if (named) row.kind = r.kind; return row; }),
              openEnds: { next: side(t.openEnds.next), prev: side(t.openEnds.prev) }, openEndKinds: END_KINDS };
   }
+
+  /** The tag and label of the wallet in row[field], written next to it (fieldTag, fieldLabel): a bare address beside a service's name was read as the service's own wallet. */
+  function nameNextTo(row, field, who) { var w = who(row[field]); if (w.tag) row[field + 'Tag'] = w.tag; if (w.label) row[field + 'Label'] = w.label; return row; }
 
   function whenS(t) { return t == null ? null : new Date(Math.round(t * 1000)).toISOString().slice(0, Math.round(t * 1000) % 1000 ? 23 : 19).replace('T', ' ') + ' UTC'; }
   /** The timing block cut down for a prompt: rows are objects with named fields (a model misreads long arrays of columns), the pairs that link two starting points come first, the times are written out with their seconds, and the lists are shorter than the summary's. */
@@ -597,9 +604,10 @@
       linksBetweenStartingPoints: t.trailLinks == null ? undefined : t.trailLinks.map(function (l) {
         return { startingPointA: who(l.startingPoints[0]), startingPointB: who(l.startingPoints[1]),
                  pairs: l.pairs.map(function (p) {
-                   return { transactionFromStartingPointA: p.fromStartingPointA, transactionFromStartingPointB: p.fromStartingPointB, groupOfTransactionA: p.groupOfA, groupOfTransactionB: p.groupOfB,
-                            gapSeconds: p.gapSeconds, why: p.why.join(' and '), block: p.height == null ? undefined : p.height, considerations: p.considerations || [],
-                            habitsOfTheTwoGroups: habitsOfPair(p.habits, p.groupOfA, p.groupOfB) };
+                   var row = { transactionFromStartingPointA: p.fromStartingPointA, transactionFromStartingPointB: p.fromStartingPointB, groupOfTransactionA: p.groupOfA };
+                   nameNextTo(row, 'groupOfTransactionA', who); row.groupOfTransactionB = p.groupOfB; nameNextTo(row, 'groupOfTransactionB', who);
+                   return Object.assign(row, { gapSeconds: p.gapSeconds, why: p.why.join(' and '), block: p.height == null ? undefined : p.height, considerations: p.considerations || [],
+                            habitsOfTheTwoGroups: habitsOfPair(p.habits, p.groupOfA, p.groupOfB) });
                  }) };
       }),
       pairs: { total: t.pairsTotal,
@@ -635,7 +643,7 @@
   }
 
   /** The deposits cut down for a prompt: the first few, amounts in BTC, and the two largest input wallets of each group. */
-  function compactDeposits(d, limits) {
+  function compactDeposits(d, limits, who) {
     var MAX = 6, TOP = 2;
     if (d.rows.length > MAX) limits.push('Only the first ' + MAX + ' of ' + d.total + ' deposits have their sources in this prompt.');
     return d.rows.slice(0, MAX).map(function (x) {
@@ -645,7 +653,7 @@
         var o = row[k[1]] = { inputs: g.inputs, btc: btc(g.sats) };
         if (g.mostSats != null) { o.leastBtc = btc(g.leastSats); o.mostBtc = btc(g.mostSats); }
         if (g.searchStoppedShort) o.searchStoppedShort = g.searchStoppedShort;
-        if (g.largest.length) o.largest = g.largest.slice(0, TOP).map(function (r) { return { address: r.address, btc: btc(r.sats) }; });
+        if (g.largest.length) o.largest = g.largest.slice(0, TOP).map(function (r) { return Object.assign(who(r.address), { btc: btc(r.sats) }); });
       });
       if (x.notInGraph) row.notInGraph = { inputs: x.notInGraph.inputs, btc: btc(x.notInGraph.sats) };
       if (x.namedInputWallets) row.namedInputWallets = x.namedInputWallets.slice(0, 3).map(function (n) { return { label: n.label, inputs: n.inputs, btc: btc(n.sats) }; });
@@ -667,9 +675,10 @@
     var byAddr = {}; sum.wallets.forEach(function (w) { byAddr[w.address] = w; });
     function who(a) { var w = byAddr[a], o = { address: a }; if (w && w.tag) o.tag = w.tag; if (w && w.label) o.label = w.label; return o; }          // a starting point with the tag and label the person gave it, so 'the threat wallets' can be told
     var timing = sum.timing ? compactTiming(sum.timing, limits, who) : undefined;
-    var trace = sum.trace ? compactTrace(sum.trace, limits) : undefined;
-    var deposits = sum.deposits ? { rows: compactDeposits(sum.deposits, limits) } : undefined;
+    var trace = sum.trace ? compactTrace(sum.trace, limits, who) : undefined;
+    var deposits = sum.deposits ? { rows: compactDeposits(sum.deposits, limits, who) } : undefined;
     if (trace && trace.startingPoints) trace.startingPoints = trace.startingPoints.map(who);
+    var untrusted = sum.untrustedFields.concat(trace ? UNTRUSTED_NAMES : [], deposits ? UNTRUSTED_DEPOSIT_NAMES : [], timing && timing.linksBetweenStartingPoints ? UNTRUSTED_LINK_NAMES : []);
     var ev = {
       format: sum.format, version: sum.version, title: sum.title || undefined, counts: sum.counts, timeSpan: sum.timeSpan ? { from: sum.timeSpan.fromText, to: sum.timeSpan.toText } : null, sources: sum.sources,
       legend: sum.legend, notes: sum.notes,
@@ -679,7 +688,7 @@
       paymentColumns: ['txid', 'address', 'btc'],
       clusters: clusters,
       likelyChange: change.map(function (c) { return { txid: c.txid, output: c.vout, address: c.address, btc: btc(c.sats), confidence: c.confidence, reasons: c.reasons }; }),
-      wallets: wallets, trace: trace, deposits: deposits, timing: timing, untrustedFields: sum.untrustedFields, limits: limits
+      wallets: wallets, trace: trace, deposits: deposits, timing: timing, untrustedFields: untrusted, limits: limits
     };
     return ev;
   }
