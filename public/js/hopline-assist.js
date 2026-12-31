@@ -28,7 +28,7 @@
   var FORMAT = 'hopline-evidence-summary', VERSION = 1;
   var MAX_TEXT = 200;
   var MAX_QUESTION = 1000, FOCUS_MAX = 6;                                  // a question's length, and how many items are described in full for it
-  var CAPS = { detections: 400, chains: 100, clusters: 60, clusterAddrs: 25, clusterTxs: 25, change: 200, wallets: 200, handoffs: 40, endRows: 20, walletSpends: 12, walletOutputs: 10 };
+  var CAPS = { detections: 400, chains: 100, clusters: 60, clusterAddrs: 25, clusterTxs: 25, change: 200, wallets: 200, handoffs: 40, endRows: 20, walletSpends: 12, walletOutputs: 10, deposits: 12 };
   var TASKS = { triage: 1, narrative: 1, explain: 1, challenge: 1, ask: 1, next: 1 };
 
   var LEGEND = {
@@ -53,6 +53,8 @@
     'A service hand-off is where money that was traced met a wallet a list names as a service (an exchange, for example), found by following each coin to the transaction that spent it; a missing hand-off or a trail that is still open only means none was found in what was loaded. A hand-off whose kind is "named" is not a service but a wallet a sanctions or ransomware list names, which the trail passes through.'
   ];
   var NOTE_BY = 'A wallet whose row has noteBy has a note that includes words a language model wrote and the analyst kept. They are not an independent source: do not count them as support for what they say.';
+  var NOTE_DEPOSITS = 'The deposits block sorts the inputs of each transaction that put traced money into a named service by where the coin came from, as far as the loaded transactions tell. fromStart: all of the coin is money from the starting points of the trail. mayInclude: the coin may hold some of it, between least and most, and nothing says how much. noneFound: the transaction that made the coin was looked at and no money of the starting points was found behind it in what is loaded, which is not proof that it came from elsewhere (searchStoppedShort counts the inputs whose search ended before the loaded transactions did). notLookedAt: the transaction that made the coin is not loaded, so NOTHING is known about it: never say that it is not from the case, that it is somebody else\'s money, or what share of the deposit it is. A group that is not listed has no inputs. toLookFurther counts the transactions nobody has looked at nearest to the deposit and names the largest of them, which can be loaded. The other inputs of a service\'s deposit sweep are usually other customers\', so sharing it links nobody.';
+  var UNTRUSTED_DEPOSITS = ['deposits.rows[].service', 'deposits.rows[].namedInputWallets[].label'];
   var UNTRUSTED = ['wallets[].label', 'wallets[].tag', 'wallets[].note', 'wallets[].noteBy', 'wallets[].known.name', 'wallets[].known.category', 'wallets[].known.listsDisagree', 'wallets[].known.source', 'wallets[].known.licence', 'wallets[].known.attribution', 'wallets[].known.asOf', 'wallets[].known.url', 'trace.referenceName', 'trace.handoffs[].service', 'trace.openEnds.next.named[].label', 'trace.openEnds.prev.named[].label', 'timing.habits.groups[].label', 'timing.firstSeen.rows[].relay'];
 
   // ---- small helpers ----------------------------------------------------------------------------
@@ -110,6 +112,28 @@
                return { kind: r.kind === 'named' ? 'named' : 'service', direction: r.dir, service: plainText(r.service), serviceWallet: r.address, txid: r.txid, time: r.time, timeText: when(r.time), sats: r.amount, walletBeforeOrAfter: r.walletAddress || null, steps: r.depth, mergesInputs: !!r.merges };
              }),
              handoffsTotal: hf.length, openEnds: { next: side(t.openEnds.next), prev: side(t.openEnds.prev) } };
+  }
+
+  var SOURCE_GROUPS = [['trail', 'fromStart'], ['mixed', 'mayInclude'], ['looked', 'noneFound'], ['open', 'notLookedAt']];
+  /** Where the money of each deposit came from (HoplineSources.forDeposits) with every name cleaned and the groups under the names the note explains; null when there is none. Amounts in satoshis. */
+  function cleanDeposits(d, limits) {
+    if (!d || !Array.isArray(d.items) || !d.items.length) return null;
+    var total = d.items.length + (d.more || 0), items = d.items.slice(0, CAPS.deposits);
+    if (total > items.length) limits.push('Only the first ' + items.length + ' of ' + total + ' deposits have their sources listed.');
+    return { total: total, rows: items.map(function (x) {
+      var row = { txid: x.txid, time: x.time, timeText: when(x.time), service: plainText(x.service), inputs: x.nIn, sats: x.total };
+      SOURCE_GROUPS.forEach(function (k) {
+        var g = x[k[0]]; if (!g || !g.count) return;
+        var o = row[k[1]] = { inputs: g.count, sats: g.sats };
+        if (k[0] === 'mixed') { o.leastSats = g.lo; o.mostSats = g.hi; }
+        if (k[0] === 'looked' && g.deeper) o.searchStoppedShort = g.deeper;
+        o.largest = (g.top || []).filter(function (r) { return r.address; }).map(function (r) { return { address: r.address, sats: r.amount }; });
+      });
+      if (x.missing && (x.missing.count || x.missing.sats)) row.notInGraph = { inputs: x.missing.count, sats: x.missing.sats };
+      if (x.names && x.names.length) row.namedInputWallets = x.names.map(function (n) { return { label: plainText(n.label), inputs: n.count, sats: n.sats }; });
+      if (x.frontier) row.toLookFurther = { transactions: x.frontier.txs, sats: x.frontier.sats, stepsBack: x.frontier.level + 1, notLoadedTransactions: (x.next || []).slice() };
+      return row;
+    }) };
   }
 
   /** The timing block of hopline-timing.js with every name cleaned and its limits carried into the summary's; null when there is none. A group is named by its cluster label or its address. */
@@ -193,6 +217,8 @@
     noted = cut(noted, CAPS.wallets, 'noted wallets', limits);
     var trace = cleanTrace(opts.trace);
     var timing = cleanTiming(opts.timing, limits);
+    var deposits = cleanDeposits(opts.deposits, limits);
+    var notes = NOTES.concat(noted.some(function (w) { return w.noteBy; }) ? [NOTE_BY] : [], deposits ? [NOTE_DEPOSITS] : []);
     if (trace && trace.handoffsTotal > trace.handoffs.length) limits.push('Only the first ' + trace.handoffs.length + ' of ' + trace.handoffsTotal + (trace.handoffs.some(function (r) { return r.kind === 'named'; }) ? ' hand-offs' : ' service hand-offs') + ' are listed.');
 
     return {
@@ -200,8 +226,8 @@
       counts: { transactionsLoaded: loaded, transactionsNotLoaded: stubs, wallets: wallets, movements: graph.edges.size,
                 detections: d.counts.total, peelChains: an.chains.length, clusters: an.clusters.list.length, changeGuesses: change.length },
       timeSpan: times.length ? { from: Math.min.apply(null, times), to: Math.max.apply(null, times), fromText: when(Math.min.apply(null, times)), toText: when(Math.max.apply(null, times)) } : null,
-      sources: sources, detections: detections, chains: chains, clusters: clusters, change: change, wallets: noted, trace: trace, timing: timing,
-      legend: LEGEND, thresholds: AN.DEFAULTS, notes: noted.some(function (w) { return w.noteBy; }) ? NOTES.concat([NOTE_BY]) : NOTES, limits: limits, untrustedFields: UNTRUSTED
+      sources: sources, detections: detections, chains: chains, clusters: clusters, change: change, wallets: noted, trace: trace, deposits: deposits, timing: timing,
+      legend: LEGEND, thresholds: AN.DEFAULTS, notes: notes, limits: limits, untrustedFields: deposits ? UNTRUSTED.concat(UNTRUSTED_DEPOSITS) : UNTRUSTED
     };
   }
 
@@ -339,6 +365,11 @@
       tr.handoffs.forEach(function (r) { ev.txids.add(r.txid); ev.addresses.add(r.serviceWallet); if (r.walletBeforeOrAfter) ev.addresses.add(r.walletBeforeOrAfter); });
       ['next', 'prev'].forEach(function (k) { tr.openEnds[k].rows.forEach(function (r) { ev.txids.add(r.txid); if (r.next) ev.txids.add(r.next); if (r.address) ev.addresses.add(r.address); }); });
     }
+    if (sum.deposits) sum.deposits.rows.forEach(function (d) {
+      ev.txids.add(d.txid);
+      SOURCE_GROUPS.forEach(function (k) { if (d[k[1]]) addAll(ev.addresses, d[k[1]].largest.map(function (r) { return r.address; })); });
+      if (d.toLookFurther) addAll(ev.txids, d.toLookFurther.notLoadedTransactions);
+    });
     if (sum.timing) {
       var tm = sum.timing;
       if (tm.firstSeen) tm.firstSeen.rows.forEach(function (r) { ev.txids.add(r.txid); });
@@ -603,6 +634,26 @@
     };
   }
 
+  /** The deposits cut down for a prompt: the first few, amounts in BTC, and the two largest input wallets of each group. */
+  function compactDeposits(d, limits) {
+    var MAX = 6, TOP = 2;
+    if (d.rows.length > MAX) limits.push('Only the first ' + MAX + ' of ' + d.total + ' deposits have their sources in this prompt.');
+    return d.rows.slice(0, MAX).map(function (x) {
+      var row = { time: x.timeText, txid: x.txid, service: x.service, inputs: x.inputs, btc: btc(x.sats) };
+      SOURCE_GROUPS.forEach(function (k) {
+        var g = x[k[1]]; if (!g) return;
+        var o = row[k[1]] = { inputs: g.inputs, btc: btc(g.sats) };
+        if (g.mostSats != null) { o.leastBtc = btc(g.leastSats); o.mostBtc = btc(g.mostSats); }
+        if (g.searchStoppedShort) o.searchStoppedShort = g.searchStoppedShort;
+        if (g.largest.length) o.largest = g.largest.slice(0, TOP).map(function (r) { return { address: r.address, btc: btc(r.sats) }; });
+      });
+      if (x.notInGraph) row.notInGraph = { inputs: x.notInGraph.inputs, btc: btc(x.notInGraph.sats) };
+      if (x.namedInputWallets) row.namedInputWallets = x.namedInputWallets.slice(0, 3).map(function (n) { return { label: n.label, inputs: n.inputs, btc: btc(n.sats) }; });
+      if (x.toLookFurther) row.toLookFurther = { transactions: x.toLookFurther.transactions, btc: btc(x.toLookFurther.sats), stepsBack: x.toLookFurther.stepsBack, largestNotLoaded: x.toLookFurther.notLoadedTransactions };
+      return row;
+    });
+  }
+
   /** The summary cut down for a prompt: peel steps appear once, inside their chain; pattern rows carry no repeated explanation (the legend has it). */
   function compact(sum, opts) {
     var maxRows = opts.maxRows || 60, limits = sum.limits.slice();
@@ -617,6 +668,7 @@
     function who(a) { var w = byAddr[a], o = { address: a }; if (w && w.tag) o.tag = w.tag; if (w && w.label) o.label = w.label; return o; }          // a starting point with the tag and label the person gave it, so 'the threat wallets' can be told
     var timing = sum.timing ? compactTiming(sum.timing, limits, who) : undefined;
     var trace = sum.trace ? compactTrace(sum.trace, limits) : undefined;
+    var deposits = sum.deposits ? { rows: compactDeposits(sum.deposits, limits) } : undefined;
     if (trace && trace.startingPoints) trace.startingPoints = trace.startingPoints.map(who);
     var ev = {
       format: sum.format, version: sum.version, title: sum.title || undefined, counts: sum.counts, timeSpan: sum.timeSpan ? { from: sum.timeSpan.fromText, to: sum.timeSpan.toText } : null, sources: sum.sources,
@@ -627,7 +679,7 @@
       paymentColumns: ['txid', 'address', 'btc'],
       clusters: clusters,
       likelyChange: change.map(function (c) { return { txid: c.txid, output: c.vout, address: c.address, btc: btc(c.sats), confidence: c.confidence, reasons: c.reasons }; }),
-      wallets: wallets, trace: trace, timing: timing, untrustedFields: sum.untrustedFields, limits: limits
+      wallets: wallets, trace: trace, deposits: deposits, timing: timing, untrustedFields: sum.untrustedFields, limits: limits
     };
     return ev;
   }
@@ -652,6 +704,7 @@
     var text = SYSTEM + '\n\n' + user;
     var shown = { patterns: ev.patterns.length, peelChains: ev.peelChains.length, clusters: ev.clusters.length, likelyChange: ev.likelyChange.length, wallets: ev.wallets.length };
     if (ev.timing) shown.timing = ev.timing.habits.groups.length + ev.timing.pairs.rows.length + (ev.timing.firstSeen ? ev.timing.firstSeen.rows.length : 0);
+    if (ev.deposits) shown.deposits = ev.deposits.rows.length;
     if (task === 'ask') shown.focus = !ev.focus ? 0 : Array.isArray(ev.focus) ? ev.focus.length : 1;
     return { system: SYSTEM, user: user, text: text, task: task, question: question, actions: withActions, earlier: earlier, tokens: Math.ceil(text.length / 3.2), shown: shown };
   }

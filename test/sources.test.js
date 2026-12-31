@@ -265,6 +265,13 @@ test('forDeposits: each deposit once, withdrawals and what cannot be sorted left
   assert.equal(SR.forDeposits(g, w, starts, undefined), null);
 });
 
+test('forDeposits: the ids of the transactions a further look would load are kept only when asked for, the biggest coins first', () => {
+  const g = build([t1, t2, sweep], spends), w = ledger(g), hand = [{ dir: 'deposit', txid: tid(5), service: 'Hub' }];
+  assert.ok(!('next' in SR.forDeposits(g, w, [REF], hand, {}).items[0]), 'a report does not get them');
+  assert.deepEqual(SR.forDeposits(g, w, [REF], hand, { next: 3 }).items[0].next, [tid(81), tid(82)]);
+  assert.deepEqual(SR.forDeposits(g, w, [REF], hand, { next: 1 }).items[0].next, [tid(81)]);
+});
+
 test('forDeposits: past the limit the rest are counted, a transaction that is the only starting point is left out, and a name is optional', () => {
   const sweeps = [6, 7, 8].map((n) => tx(n, [[2, 0, 'a', 30000]], [['exch', 29000]]));
   const g = build([t1, t2, sweep, t82].concat(sweeps), { 1: [sp(2), open], 2: [sp(5, 0), open] }), w = ledger(g);

@@ -206,7 +206,7 @@
    * Where the money of each deposit came from, for a report. `handoffs` are the rows of a trace ({ dir, txid, service }); those that put money into a wallet (`dir` is 'deposit') are taken, each
    * transaction once, in the order given (oldest first), at most `o.limit` (12) of them, and each is sorted over `graph` with `ledger` (the result of HoplineMoney.where) and measured from `starts` (vertex ids).
    * A transaction that is the only starting point is left out (measured from itself it says nothing), and so is one that is not loaded or has nothing to sort. `o.name(id)` names a wallet and
-   * `o.startName(id)` a starting point. null when there is none; else { starts: [names], items: [forReport(...) with `service`], more (deposits past the limit) }.
+   * `o.startName(id)` a starting point; `o.next` keeps the ids of that many of the transactions a further look would load, the biggest coins first (`next`; a report does not ask for them). null when there is none; else { starts: [names], items: [forReport(...) with `service`], more (deposits past the limit) }.
    */
   function forDeposits(graph, ledger, starts, handoffs, o) {
     o = o || {};
@@ -218,7 +218,7 @@
       var r = of(graph, h.txid, { share: ledger.shareOf, name: o.name, depth: o.depth });
       if (!r || !r.shown) return;
       found++;
-      if (items.length < limit) { var f = forReport(r); f.service = h.service || ''; items.push(f); }
+      if (items.length < limit) { var f = forReport(r); f.service = h.service || ''; if (o.next > 0) f.next = r.frontier ? r.frontier.txids.slice(0, o.next) : []; items.push(f); }
     });
     return items.length ? { starts: starts.map(startName), items: items, more: found - items.length } : null;
   }
