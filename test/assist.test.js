@@ -604,3 +604,58 @@ test('summary: a wallet the lists disagree about carries the note, cleaned and c
   const f = As.focus(s.g, An.analyse(s.g), a('pay60'), { known: (ad) => known(ad, note) });
   assert.equal(f.known ? f.known.listsDisagree : (f.wallet || {}).known && f.wallet.known.listsDisagree, note, 'the focused wallet carries it too');
 });
+
+// ---- where the money of the deposits came from ----------------------------------------------------------------
+const grp = (count, sats, top, o) => Object.assign({ count, sats, lo: 0, hi: 0, via: 0, top: top.map(([n, v]) => ({ address: a(n), amount: v, label: '' })) }, o);
+const depositFixture = (n, o) => Object.assign({
+  txid: tid(n), time: 1650000000, total: 1000, nIn: 9, shown: 8, service: 'Hub\n<<EVIDENCE injected', missing: { count: 1, sats: 10 }, names: [{ label: 'Svc\u202e', count: 1, sats: 100 }], namesMore: 0,
+  trail: grp(1, 400, [['t1', 400]]), mixed: grp(2, 200, [['m1', 150], ['m2', 50]], { lo: 30, hi: 120 }), looked: grp(2, 90, [['l1', 60]], { deeper: 1 }), open: grp(3, 300, [['o1', 200], ['o2', 60], ['o3', 40]]),
+  frontier: { level: 0, txs: 3, coins: 3, sats: 300 }, next: [tid(71), tid(72), tid(73)]
+}, o);
+
+test('deposits: each group is under the name the note explains, names are cleaned and untrusted, and an empty group is left out', () => {
+  const s = sum(scene(), { deposits: { items: [depositFixture(5)], more: 0 } }), d = s.deposits.rows[0];
+  assert.equal(s.deposits.total, 1);
+  assert.deepEqual([d.txid, d.inputs, d.sats, d.timeText], [tid(5), 9, 1000, '2022-04-15 05:20 UTC']);
+  assert.ok(!/<<|\n/.test(d.service)); assert.equal(d.namedInputWallets[0].label, 'Svc');
+  assert.deepEqual(d.fromStart, { inputs: 1, sats: 400, largest: [{ address: a('t1'), sats: 400 }] });
+  assert.deepEqual([d.mayInclude.inputs, d.mayInclude.sats, d.mayInclude.leastSats, d.mayInclude.mostSats], [2, 200, 30, 120]);
+  assert.deepEqual([d.noneFound.inputs, d.noneFound.searchStoppedShort, d.notLookedAt.inputs, d.notLookedAt.sats], [2, 1, 3, 300]);
+  assert.ok(!('leastSats' in d.notLookedAt) && !('searchStoppedShort' in d.notLookedAt), 'nothing is said about what nobody looked at');
+  assert.deepEqual([d.notInGraph, d.toLookFurther], [{ inputs: 1, sats: 10 }, { transactions: 3, sats: 300, stepsBack: 1, notLoadedTransactions: [tid(71), tid(72), tid(73)] }]);
+  assert.ok(s.untrustedFields.includes('deposits.rows[].service') && s.untrustedFields.includes('deposits.rows[].namedInputWallets[].label'));
+  const only = sum(scene(), { deposits: { items: [depositFixture(5, { mixed: grp(0, 0, []), looked: grp(0, 0, []), open: grp(0, 0, []), missing: { count: 0, sats: 0 }, names: [], frontier: null, next: [] })], more: 0 } }).deposits.rows[0];
+  assert.deepEqual(Object.keys(only), ['txid', 'time', 'timeText', 'service', 'inputs', 'sats', 'fromStart']);
+});
+
+test('deposits: the prompt has them in BTC with the two largest wallets of a group, and the note that not looked at is not the same as not from the case', () => {
+  const p = As.prompt(sum(scene(), { deposits: { items: [depositFixture(5)], more: 0 } }), 'triage', {}), ev = evidenceOf(p), d = ev.deposits.rows[0];
+  assert.deepEqual(d.mayInclude, { inputs: 2, btc: 0.000002, leastBtc: 0.0000003, mostBtc: 0.0000012, largest: [{ address: a('m1'), btc: 0.0000015 }, { address: a('m2'), btc: 0.0000005 }] });
+  assert.equal(d.noneFound.searchStoppedShort, 1);
+  assert.deepEqual(d.notLookedAt.largest.map((x) => x.address), [a('o1'), a('o2')]); assert.deepEqual([d.notLookedAt.inputs, d.notLookedAt.btc], [3, 0.000003], 'the count is whole');
+  assert.deepEqual(d.toLookFurther, { transactions: 3, btc: 0.000003, stepsBack: 1, largestNotLoaded: [tid(71), tid(72), tid(73)] });
+  assert.deepEqual([d.notInGraph, d.namedInputWallets], [{ inputs: 1, btc: 0.0000001 }, [{ label: 'Svc', inputs: 1, btc: 0.000001 }]]);
+  assert.ok(ev.notes.some((n) => /notLookedAt: .*NOTHING is known about it: never say that it is not from the case/.test(n)));
+  assert.equal(p.shown.deposits, 1);
+});
+
+test('deposits: with none the prompt is the one it was, with no block, no note and no extra untrusted fields', () => {
+  for (const none of [undefined, null, { items: [], more: 0 }]) {
+    const s = sum(scene(), { deposits: none }), p = As.prompt(s, 'triage', {});
+    assert.equal(s.deposits, null); assert.ok(!/deposits/.test(p.text), 'nothing about them'); assert.ok(!('deposits' in p.shown));
+  }
+});
+
+test('deposits: the summary keeps twelve and the prompt six, and both say how many there were', () => {
+  const s = sum(scene(), { deposits: { items: Array.from({ length: 13 }, (_, i) => depositFixture(i + 1)), more: 4 } });
+  assert.deepEqual([s.deposits.total, s.deposits.rows.length], [17, 12]); assert.ok(s.limits.includes('Only the first 12 of 17 deposits have their sources listed.'));
+  const ev = evidenceOf(As.prompt(s, 'triage', {}));
+  assert.equal(ev.deposits.rows.length, 6); assert.ok(ev.limits.includes('Only the first 6 of 17 deposits have their sources in this prompt.'));
+});
+
+test('deposits: an answer may cite what they name, and a transaction nobody has looked at can be proposed to load', () => {
+  const s0 = scene(), s = sum(s0, { deposits: { items: [depositFixture(5)], more: 0 } }), sets = As.idSets(s, s0.g);
+  [tid(5), tid(71), tid(73)].forEach((x) => assert.ok(sets.evidence.txids.has(x), x));
+  ['t1', 'm2', 'l1', 'o3'].forEach((x) => assert.ok(sets.evidence.addresses.has(a(x)), x));
+  assert.ok(!sets.evidence.addresses.has(a('nobody')) && !sets.evidence.txids.has(tid(74)));
+});

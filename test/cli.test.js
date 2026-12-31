@@ -576,6 +576,16 @@ test('facts: a wallet that is the starting point is where the threat is looked f
   assert.equal(run(['facts', f, '--compact']).json().cases.losses, null, 'with no starting point and no THREAT there is nobody the victim paid');
 });
 
+test('summary and prompt: the deposits into a named service carry where their money came from, and there are none without a starting point', () => {
+  const f = factsFile(), s = run(['summary', f, '--ref', a('c0'), '--compact']).json(), facts = run(['facts', f, '--ref', a('c0'), '--compact']).json().cases.sources.items[0];
+  assert.equal(s.deposits.total, 1);
+  const d = s.deposits.rows[0];
+  assert.deepEqual([d.txid, d.service, d.inputs, d.sats], [facts.txid, 'Binance Hot Wallet', facts.nIn, facts.total]);
+  assert.deepEqual([d.fromStart ? d.fromStart.sats : 0, d.mayInclude ? d.mayInclude.sats : 0, d.noneFound ? d.noneFound.sats : 0, d.notLookedAt ? d.notLookedAt.sats : 0], [facts.trail.sats, facts.mixed.sats, facts.looked.sats, facts.open.sats], 'the same sorting as the report');
+  assert.match(run(['prompt', f, '--task', 'triage', '--ref', a('c0')]).out, /"deposits":\{"rows":\[\{"time":/);
+  assert.equal(run(['summary', f, '--compact']).json().deposits === null, run(['facts', f, '--compact']).json().cases.sources === null);
+});
+
 test('facts: a starting point nothing reached has no money section, and with no starting point there are no hand-offs and no deposits', () => {
   const f = factsFile(), none = run(['facts', f, '--ref', a('lonely'), '--compact']).json();
   assert.equal(none.cases.money, null, 'no coin reached it');

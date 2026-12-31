@@ -5134,7 +5134,12 @@
     d.starts.forEach(function (s) { RT.reach(d.idx, s, routeHub, RT.MAX_TXS).forEach(function (t) { var l = m.get(t); if (!l) m.set(t, l = []); if (l.indexOf(s) < 0) l.push(s); }); });
     return m;
   }
-  function assistSummary() { return AS.summary(state.graph, analysis(), { generated: new Date().toISOString(), title: LB.cleanText($('reportTitle').value, 120), known: assistKnown, trace: routeTraceData(),
+  /** Where the money of each deposit into a named service came from, as the report lists it, over all that is loaded; null without a trail or money to follow. */
+  function assistDeposits(trace) {
+    var w = moneyNow(); if (!w || !trace || !trace.handoffs || !trace.handoffs.length) return null;
+    return HoplineSources.forDeposits(state.graph, w, routeStarts(), trace.handoffs, { name: function (id) { return stopName(id) || ''; }, startName: routeName, next: 3 });
+  }
+  function assistSummary() { var trace = routeTraceData(); return AS.summary(state.graph, analysis(), { generated: new Date().toISOString(), title: LB.cleanText($('reportTitle').value, 120), known: assistKnown, trace: trace, deposits: assistDeposits(trace),
                                                                             timing: HoplineTiming.build(state.graph, analysis(), { label: timingLabel, role: timingRole, trails: timingTrails() }) }); }
 
   /** The prompt for the chosen task, or null (with a message) when it cannot be made. */
@@ -5158,7 +5163,7 @@
     try { p = AS.prompt(assistSummary(), task, { maxRows: state.assist.rows, focus: focus, question: question, actions: state.assist.actions, after: next ? next.run : null }); } catch (e) { toast(e.message, true); return null; }
     ai.focus = focus;
     $('aiSize').textContent = 'About ' + p.tokens.toLocaleString() + ' tokens: ' + plural(p.shown.patterns, 'pattern row') + ', ' + plural(p.shown.peelChains, 'peel chain') + ', ' + plural(p.shown.clusters, 'cluster') + ', ' + plural(p.shown.wallets, 'noted wallet')
-      + (p.shown.focus != null ? ', ' + plural(p.shown.focus, 'item') + ' described in full' : '') + (p.shown.timing != null ? ', ' + plural(p.shown.timing, 'timing row') + ' (first-seen times, pairs, habits)' : '') + '.' + more
+      + (p.shown.focus != null ? ', ' + plural(p.shown.focus, 'item') + ' described in full' : '') + (p.shown.timing != null ? ', ' + plural(p.shown.timing, 'timing row') + ' (first-seen times, pairs, habits)' : '') + (p.shown.deposits ? ', the sources of ' + plural(p.shown.deposits, 'deposit') : '') + '.' + more
       + (p.tokens > 3500 ? ' That is more than many local models read by default: lower the pattern rows, or raise the context window of the model.' : '');
     return p;
   }

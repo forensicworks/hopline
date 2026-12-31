@@ -199,9 +199,22 @@ function timingLabel(graph) {
   };
 }
 
+/** The money ledger from the starting points, as the page keeps it (a CoinJoin or a sweep carries no bracket); null without a starting point. */
+function ledgerOf(ctx, t) {
+  return t.starts && t.starts.length ? MN.where(ctx.graph, t.starts, { stop: t.name, through: true, mix: RM.mixedTx(ctx.an) }) : null;
+}
+/** Where the money of each deposit into a named service came from, for the evidence; null when there is none. */
+function depositsOf(args, ctx, trace) {
+  if (!trace || !trace.handoffs || !trace.handoffs.length) return null;
+  var t = trailOf(args, ctx, false), ledger = ledgerOf(ctx, t);
+  if (!ledger || !(ledger.received > 0 || ledger.coins > 0)) return null;
+  return SR.forDeposits(ctx.graph, ledger, t.starts, trace.handoffs, { next: 3, name: function (id) { return t.name(id) || ''; } });
+}
+
 function summaryOf(args, ctx) {
   var generated = args.flags.generated || new Date().toISOString();
-  return AS.summary(ctx.graph, ctx.an, { generated: generated, known: ctx.known, trace: traceOf(args, ctx, false), timing: TM.build(ctx.graph, ctx.an, { peers: !!args.flags['with-peers'], label: timingLabel(ctx.graph), role: timingRole(ctx.graph), trails: timingTrails(args, ctx) }) });
+  var trace = traceOf(args, ctx, false);
+  return AS.summary(ctx.graph, ctx.an, { generated: generated, known: ctx.known, trace: trace, deposits: depositsOf(args, ctx, trace), timing: TM.build(ctx.graph, ctx.an, { peers: !!args.flags['with-peers'], label: timingLabel(ctx.graph), role: timingRole(ctx.graph), trails: timingTrails(args, ctx) }) });
 }
 
 /** The SHA-256 of a text as hex, the way the facts module wants it (a promise, as in the browser). */
@@ -214,10 +227,9 @@ function sha256Hex(text) { return Promise.resolve(nodeCrypto.createHash('sha256'
 function factsModel(args, ctx) {
   var g = ctx.graph, json = JSON.parse(IO.toJson(g, {})), t = trailOf(args, ctx, false), starts = t.starts || [];
   var money = null, losses = null, sources = null, whatsNew = null, trace = null;
-  var mixed = RM.mixedTx(ctx.an);                                                  // the page's own test: a CoinJoin or a sweep carries no bracket
   var ledger = null;
   if (starts.length) {
-    ledger = MN.where(g, starts, { stop: t.name, through: true, mix: mixed });
+    ledger = ledgerOf(ctx, t);
     if (ledger.received > 0 || ledger.coins > 0) {
       var place = function (b) { return { count: b.count, sats: b.sats }; };
       money = { received: ledger.received, coins: ledger.coins, resting: place(ledger.resting), unchecked: place(ledger.unchecked), movedOn: place(ledger.movedOn),
