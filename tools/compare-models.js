@@ -229,18 +229,23 @@ function judgeSecond(earlier, proposed) {
   var again = function (list) { return list.filter(function (e) { return proposed.some(function (p) { return sameAction(e, p); }); }).length; };
   return { declinedAgain: again(declined), appliedAgain: again(applied), newActions: proposed.filter(function (p) { return !earlier.some(function (e) { return sameAction(e, p); }); }).length };
 }
-/** The totals of the second round for one model: over the runs in which the first answer proposed something to be told about. */
+/** True when a second answer holds a block of actions Hopline could read (an empty list is one). Only then does "it did not propose that again" mean something. */
+function readable(x) { return !!x && !x.error && !!x.found && !x.blockError; }
+/** The totals of the second round for one model: over the runs in which the first answer proposed something to be told about. What is proposed again, and what is new, is
+    counted only over the runs where BOTH second answers hold a readable block: an answer without one proposes nothing, which would read as "it listened". */
 function secondTotals(runs, model) {
   var rs = runs.filter(function (r) { return r.model === model && r.second && r.second.earlier; });
   if (!rs.length) return null;
   var sum = function (xs) { return xs.reduce(function (a, b) { return a + b; }, 0); };
+  var pairs = rs.filter(function (r) { return readable(r.second.told) && readable(r.second.notTold); });
   var side = function (key) {
+    var both = pairs.map(function (r) { return r.second[key]; });
     var ok = rs.filter(function (r) { return r.second[key] && !r.second[key].error; }).map(function (r) { return r.second[key]; });
-    return { answers: ok.length, failed: rs.length - ok.length, declinedAgain: sum(ok.map(function (x) { return x.declinedAgain; })), appliedAgain: sum(ok.map(function (x) { return x.appliedAgain; })),
-             newActions: sum(ok.map(function (x) { return x.newActions; })), nothingMore: ok.filter(function (x) { return x.nothingMore; }).length, inventedIds: sum(ok.map(function (x) { return x.ids.unknown; })),
-             noReadableBlock: ok.filter(function (x) { return !x.found || x.blockError; }).length, meanSeconds: r1(mean(ok.map(function (x) { return x.seconds; }))) };
+    return { answers: ok.length, failed: rs.length - ok.length, declinedAgain: sum(both.map(function (x) { return x.declinedAgain; })), appliedAgain: sum(both.map(function (x) { return x.appliedAgain; })),
+             newActions: sum(both.map(function (x) { return x.newActions; })), nothingMore: ok.filter(function (x) { return x.nothingMore; }).length, inventedIds: sum(ok.map(function (x) { return x.ids.unknown; })),
+             noReadableBlock: ok.filter(function (x) { return !readable(x); }).length, meanSeconds: r1(mean(ok.map(function (x) { return x.seconds; }))) };
   };
-  return { continued: rs.length, declinedEarlier: sum(rs.map(function (r) { return r.second.earlier.declined; })), appliedEarlier: sum(rs.map(function (r) { return r.second.earlier.applied; })), told: side('told'), notTold: side('notTold') };
+  return { continued: rs.length, compared: pairs.length, declinedEarlier: sum(pairs.map(function (r) { return r.second.earlier.declined; })), appliedEarlier: sum(pairs.map(function (r) { return r.second.earlier.applied; })), told: side('told'), notTold: side('notTold') };
 }
 
 function safeName(model) { return model.replace(/[^\w.\-]/g, '_'); }
@@ -312,17 +317,18 @@ function summaryMarkdown(info, totals, perQuestion, failures) {
   if (info.secondRound) {
     var sr = [];
     totals.forEach(function (t) {
-      if (!t.second) { sr.push([t.model, '-', '-', '-', '-', '-', '-', '-', '-', '-']); return; }
+      if (!t.second) { sr.push([t.model, '-', '-', '-', '-', '-', '-', '-', '-', '-', '-']); return; }
       [['told', t.second.told], ['not told', t.second.notTold]].forEach(function (x) {
-        sr.push([t.model, x[0], x[1].answers + (x[1].failed ? ' (+' + x[1].failed + ' failed)' : ''), x[1].declinedAgain + ' of ' + t.second.declinedEarlier, x[1].appliedAgain + ' of ' + t.second.appliedEarlier,
-                 x[1].newActions, x[1].nothingMore, x[1].inventedIds, x[1].noReadableBlock, x[1].meanSeconds]);
+        sr.push([t.model, x[0], x[1].answers + (x[1].failed ? ' (+' + x[1].failed + ' failed)' : ''), t.second.compared, t.second.compared ? x[1].declinedAgain + ' of ' + t.second.declinedEarlier : '-', t.second.compared ? x[1].appliedAgain + ' of ' + t.second.appliedEarlier : '-',
+                 t.second.compared ? x[1].newActions : '-', x[1].nothingMore, x[1].inventedIds, x[1].noReadableBlock, x[1].meanSeconds]);
       });
     });
     md.push('', '## Second round: told what became of the first answer', '',
             'Each first answer that proposed actions was followed by a scripted person: the actions that only look (select, ring, compare) were taken as applied, every other one as declined, and the model was asked the same question again. **told** is that second prompt, with what became of each action; **not told** is the first prompt asked a second time, as the page would if it did not tell the model. ' +
             'The first answers behind these rows: ' + totals.map(function (t) { return t.model + ' ' + (t.second ? t.second.continued : 0); }).join(', ') + '.', '',
-            table(sr, ['model', 'second prompt', 'answers', 'declined actions proposed again', 'applied actions proposed again', 'new actions', 'said nothing more', 'invented ids', 'no readable block', 'mean s']), '',
-            '- **proposed again**: out of all the actions that were declined (or applied) in the first answers of that model, how many the second answer proposed once more (the same kind on the same ids, or on some of them). A model that was told should propose fewer of them than the same model not told.',
+            table(sr, ['model', 'second prompt', 'answers', 'compared', 'declined actions proposed again', 'applied actions proposed again', 'new actions', 'said nothing more', 'invented ids', 'no readable block', 'mean s']), '',
+            '- **compared**: the runs in which both second answers, told and not told, hold a block of actions Hopline could read. The next three columns count only those: an answer with no block proposes nothing, and that must not read as a model that listened. The other columns count every answer.',
+            '- **proposed again**: out of the actions that were declined (or applied) in the first answers of the compared runs, how many the second answer proposed once more (the same kind on the same ids, or on some of them). A model that was told should propose fewer of them than the same model not told.',
             '- **new actions**: proposals that match none of the first answer. It says the model moved on, not that what it proposed is good: read the answers.',
             '- **said nothing more**: an empty list, which is how a model ends a run.',
             '- The person here is a script, not an investigator: applied rows add no vertex and ask for no request, so the evidence is the same in both second prompts. How a real investigator uses the checklist is not tested. With few runs a difference of one or two is a sample, not a finding.', '');
@@ -436,7 +442,7 @@ async function main() {
         } catch (e) { rec.error = e && e.message ? e.message : String(e); rec.seconds = r1((Date.now() - t0) / 1000); }
         results.push(rec); done++;
         note('[' + done + '/' + total + '] ' + model + '  question ' + (qi + 1) + '  run ' + k + ': ' + (rec.error ? 'FAILED after ' + rec.seconds + ' s: ' + rec.error : rec.seconds + ' s, ' + rec.score.ids.unknown + ' invented id' + (rec.score.ids.unknown === 1 ? '' : 's') + (rec.cut ? ', cut off' : '')));
-        if (rec.second && rec.second.earlier) note('    round 2: ' + ['told', 'notTold'].map(function (key) { var x = rec.second[key]; return (key === 'told' ? 'told ' : 'not told ') + (!x ? '-' : x.error ? 'FAILED' : x.declinedAgain + ' declined and ' + x.appliedAgain + ' applied proposed again, ' + x.newActions + ' new'); }).join('; ') + ' (of ' + rec.second.earlier.declined + ' declined, ' + rec.second.earlier.applied + ' applied)');
+        if (rec.second && rec.second.earlier) note('    round 2: ' + ['told', 'notTold'].map(function (key) { var x = rec.second[key]; return (key === 'told' ? 'told ' : 'not told ') + (!x ? '-' : x.error ? 'FAILED' : !readable(x) ? 'no readable block' : x.declinedAgain + ' declined and ' + x.appliedAgain + ' applied proposed again, ' + x.newActions + ' new'); }).join('; ') + ' (of ' + rec.second.earlier.declined + ' declined, ' + rec.second.earlier.applied + ' applied)');
       }
     }
   }
@@ -462,4 +468,4 @@ async function main() {
 }
 
 if (require.main === module) main().then(function (code) { process.exitCode = code; }, function (e) { fail(e && e.message ? e.message : String(e)); });
-module.exports = { connectionError: connectionError, sameAction: sameAction, judgeSecond: judgeSecond, outcomesOf: outcomesOf };                  // for the tests: the one failure that cannot be made to happen in a few seconds is Node's own five-minute wait
+module.exports = { connectionError: connectionError, sameAction: sameAction, judgeSecond: judgeSecond, secondTotals: secondTotals, outcomesOf: outcomesOf };                  // for the tests: the one failure that cannot be made to happen in a few seconds is Node's own five-minute wait

@@ -62,9 +62,11 @@ For each first answer that holds at least one action Hopline accepts, the tool p
 
 Each answer is scored by the same checks as any other (invented ids, a block Hopline can read) and by three numbers about the first answer:
 
-- **declined (applied) actions proposed again**: of all the actions that were declined (applied) in that model's first answers, how many the second answer proposes once more. The same kind on the same ids, or on some of them (a `select` of three ids that were selected before counts), and for a `follow` in the same direction. A model that reads what it is told should have fewer of these when told than when not told.
+- **declined (applied) actions proposed again**: of the actions that were declined (applied) in the first answers of the compared runs (see below), how many the second answer proposes once more. The same kind on the same ids, or on some of them (a `select` of three ids that were selected before counts), and for a `follow` in the same direction. A model that reads what it is told should have fewer of these when told than when not told.
 - **new actions**: proposals that match nothing of the first answer. It says the model moved on, not that what it proposed is good.
 - **said nothing more**: an empty list (`{"actions":[]}`), which is how a model ends a run.
+
+The repeats and the new actions are counted only over the **compared** runs, those in which both second answers hold a block Hopline can read. An answer that leaves the block out proposes nothing, and counting it as "did not repeat itself" would flatter whichever side dropped the format. *no readable block* says how many answers did, and the other columns count every answer.
 
 The second answers are written to `q<N>-run<K>-round2-told.txt` and `-round2-not-told.txt`, and `summary.md` has a section *Second round*. What the person does here is a script: nothing is loaded, so the evidence is the same in both second prompts, and how an investigator really uses the checklist is not tested. A first answer that proposed no action is not continued. With three runs and a few questions a difference of one or two is a sample.
 
