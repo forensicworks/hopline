@@ -299,6 +299,7 @@ test('--second-round tells a model what became of its first answer and scores wh
   assert.deepEqual(pick(by('finisher').told, ...KEYS), [2, 0, 0, 0, 2, 0, 0], 'an empty list says nothing more is worth doing');
   assert.deepEqual(pick(by('stubborn').told, ...KEYS), [2, 2, 0, 0, 0, 0, 0], 'what was declined and what was applied are counted apart');
   assert.deepEqual(pick(by('garbler').told, ...KEYS), [2, 0, 0, 0, 0, 0, 0], 'a proposal that Hopline drops is not an empty list: the model did not say nothing more');
+  assert.deepEqual([by('learner').compared, by('mute').continued, by('mute').compared, by('mute').declinedEarlier, by('mute').notTold.declinedAgain], [2, 2, 0, 0, 0], 'a model that drops the block when told has nothing to compare');
   assert.deepEqual(pick(by('mute').told, ...KEYS), [2, 0, 0, 0, 0, 0, 2], 'no block at all is not an empty list either, and is counted as no readable block');
   assert.equal(res.totals.find((t) => t.model === 'sloppy').second, null, 'a first answer whose only proposal was left out has nothing to tell about, so it is not continued');
   assert.deepEqual([by('steady').continued], [1], 'a first answer with no action to tell about is not continued: only the next-steps question was');
@@ -319,8 +320,9 @@ test('--second-round tells a model what became of its first answer and scores wh
   assert.ok(!fs.existsSync(path.join(out, 'steady', 'q1-run1-earlier.json')));
   assert.ok(!/"list"|"left"/.test(JSON.stringify(res.runs)), 'the ids of the proposals are not repeated in results.json');
   const md = fs.readFileSync(path.join(out, 'summary.md'), 'utf8');
-  assert.match(md, /## Second round: told what became of the first answer/); assert.match(md, /\| learner \| told \| 2 \| 0 of 2 \| 0 of 2 \| 2 \| 0 \| 0 \| 0 \|/); assert.match(md, /\| learner \| not told \| 2 \| 2 of 2 \| 2 of 2 \| 0 \|/);
-  assert.match(md, /\| stubborn \| told \| 2 \| 2 of 2 \| 0 of 2 \| 0 \|/);
+  assert.match(md, /## Second round: told what became of the first answer/); assert.match(md, /\| learner \| told \| 2 \| 2 \| 0 of 2 \| 0 of 2 \| 2 \| 0 \| 0 \| 0 \|/); assert.match(md, /\| learner \| not told \| 2 \| 2 \| 2 of 2 \| 2 of 2 \| 0 \|/);
+  assert.match(md, /\| mute \| told \| 2 \| 0 \| - \| - \| - \| 0 \| 0 \| 2 \|/, 'nothing compared is a dash, not a zero'); assert.match(r.stderr, /round 2: told no readable block; not told 1 declined/);
+  assert.match(md, /\| stubborn \| told \| 2 \| 2 \| 2 of 2 \| 0 of 2 \| 0 \|/);
   assert.match(md, /\| broken \| - \| - \|/, 'a model with no second round has a row of dashes');
   assert.match(r.stderr, /round 2: told 0 declined and 0 applied proposed again, 1 new; not told 1 declined and 1 applied proposed again, 0 new \(of 1 declined, 1 applied\)/);
 });
@@ -341,6 +343,22 @@ test('a second round that fails is recorded and does not fail the run, and witho
   await tool([FILE, '--models', 'forgetful', '--questions', qs, '--out', path.join(dir, 'out-no-second'), '--endpoint', BASE]);
   assert.equal(seen.length, 1, 'one question, one answer');
   assert.ok(!fs.existsSync(path.join(dir, 'out-no-second', 'forgetful', 'q1-run1-earlier.json')));
+});
+
+test('repeats and new actions are counted only over the runs where both second answers hold a readable block', () => {
+  const { secondTotals } = require(TOOL);
+  const ans = (o) => Object.assign({ found: true, blockError: null, ids: { unknown: 0 }, seconds: 10, nothingMore: false, declinedAgain: 0, appliedAgain: 0, newActions: 0 }, o);
+  const run = (declined, applied, told, notTold) => ({ model: 'm', second: { earlier: { declined, applied }, told, notTold } });
+  const good = run(3, 2, ans({ declinedAgain: 1, newActions: 4 }), ans({ declinedAgain: 2, appliedAgain: 1, newActions: 5 }));
+  const t = secondTotals([good,
+    run(10, 10, ans({ found: false, ids: { unknown: 7 } }), ans({ declinedAgain: 9, appliedAgain: 8, newActions: 6 })),                        // told dropped the block
+    run(20, 20, ans({ declinedAgain: 11, appliedAgain: 12, newActions: 13 }), ans({ blockError: 'not JSON' })),                                // the other side's block is broken
+    run(30, 30, { error: 'no answer' }, ans({ declinedAgain: 21, appliedAgain: 22, newActions: 23 })),                                         // one side failed
+    run(1, 0, ans({ nothingMore: true }), ans({ declinedAgain: 1 }))], 'm');                                                                   // an empty list IS readable
+  assert.deepEqual([t.continued, t.compared, t.declinedEarlier, t.appliedEarlier], [5, 2, 4, 2]);
+  assert.deepEqual([t.told.declinedAgain, t.told.appliedAgain, t.told.newActions], [1, 0, 4]);
+  assert.deepEqual([t.notTold.declinedAgain, t.notTold.appliedAgain, t.notTold.newActions], [3, 1, 5]);
+  assert.deepEqual([t.told.answers, t.told.failed, t.told.noReadableBlock, t.told.inventedIds, t.told.nothingMore, t.notTold.answers, t.notTold.noReadableBlock], [4, 1, 1, 7, 1, 5, 1], 'the other columns count every answer');
 });
 
 test('the same action again: the same kind and ids or some of them, and a follow keeps its direction', () => {
