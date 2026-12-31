@@ -165,25 +165,26 @@ def test_sudo_is_used_only_by_a_user_who_is_not_root(monkeypatch):
     assert ci_retry.as_root(["dpkg", "-l"]) == ["sudo", "dpkg", "-l"]
 
 
-def named_sleeper(folder, name):
-    """A real process whose name is `name` (a link to sleep: the process name is the name it was started under)."""
-    link = folder / name
-    link.symlink_to(shutil.which("sleep"))
-    return subprocess.Popen([str(link), "300"])
+def named_sleeper(name):
+    """A real process whose name is `name`. It names itself (/proc/self/comm): a link to `sleep` under that name works only where sleep does not mind, and the
+    coreutils of newer Ubuntu versions refuse to run under another name, which failed this test on the runner and with it both deploys (2026-12-31)."""
+    process = subprocess.Popen(py("import sys,time\nopen('/proc/self/comm','w').write(sys.argv[1])\ntime.sleep(300)") + [name])
+    for _ in range(100):
+        if pathlib.Path("/proc/%d/comm" % process.pid).read_text().strip() == name:
+            return process
+        time.sleep(0.1)
+    process.kill()
+    raise AssertionError("the test could not start a process named " + name)
 
 
 @pytest.mark.skipif(not (sys.platform.startswith("linux") and shutil.which("ps") and shutil.which("pkill")), reason="uses ps and pkill on real processes")
-def test_the_real_look_and_the_real_stop_find_the_package_manager_by_whole_name_and_nothing_else(tmp_path, monkeypatch):
+def test_the_real_look_and_the_real_stop_find_the_package_manager_by_whole_name_and_nothing_else(monkeypatch):
     """Nothing is faked here but sudo and dpkg: a process named apt-get is found and stopped, one with 'apt-get' only inside its name is left alone."""
-    decoy = named_sleeper(tmp_path, "my-apt-helper")
+    decoy = named_sleeper("my-apt-helper")
     try:
         assert ci_retry.package_manager_running() is False, "a process that only has apt in its name is not the package manager"
-        real = named_sleeper(tmp_path, "apt-get")
+        real = named_sleeper("apt-get")
         try:
-            for _ in range(50):
-                if ci_retry.package_manager_running():
-                    break
-                time.sleep(0.1)
             assert ci_retry.package_manager_running() is True, "a process named apt-get is"
             real_run = subprocess.run
             monkeypatch.setattr(ci_retry, "as_root", lambda command: command)
