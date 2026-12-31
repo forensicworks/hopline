@@ -132,9 +132,27 @@ function connectionError(base, e) {
   return err;
 }
 
+/** A whole number of tokens as the server counted it, or null. */
+function tokenCount(n) { return typeof n === 'number' && isFinite(n) && n >= 0 ? Math.round(n) : null; }
+/** The thinking a server sends apart from the answer: `reasoning` (Ollama) or `reasoning_content` (llama.cpp, LM Studio). Only its length is kept. */
+function thinkingOf(m) { return m && typeof m.reasoning_content === 'string' ? m.reasoning_content : m && typeof m.reasoning === 'string' ? m.reasoning : ''; }
+/** What the server says about a reply besides its text: why it stopped, how much of it was thinking, and the tokens read and written (null where it does not say). */
+function replyFacts(finish, thinkingChars, usage) {
+  return { finish: typeof finish === 'string' && finish ? AS.plainText(finish, 40) : null, thinkingChars: thinkingChars, promptTokens: tokenCount(usage && usage.prompt_tokens), writtenTokens: tokenCount(usage && usage.completion_tokens) };
+}
+function ranOut(finish) { return finish === 'length' || finish === 'max_tokens'; }
+/** The failure of a reply without text, with why in words. The numbers go in .reply, not in the message, so that runs that failed for the same reason are listed together. */
+function noTextError(reply) {
+  var why = ranOut(reply.finish) ? 'it ran out of room' + (reply.thinkingChars ? ' while still thinking' : '') + ' (stop reason "' + reply.finish + '")'
+          : (reply.finish ? 'stop reason "' + reply.finish + '"' : 'the server gave no stop reason') + (reply.thinkingChars ? ', it only sent thinking' : '');
+  var e = new Error('the model sent no text: ' + why);
+  e.reply = reply;
+  return e;
+}
+
 /** The text of a streamed reply (server-sent events, as the OpenAI chat format sends them). */
 async function readStream(res) {
-  var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', text = '', finish = null;
+  var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', text = '', finish = null, thinking = 0, usage = null;
   function line(l) {
     l = l.trim();
     if (l.indexOf('data:') !== 0) return;
@@ -142,8 +160,10 @@ async function readStream(res) {
     if (!d || d === '[DONE]') return;
     var j; try { j = JSON.parse(d); } catch (e) { return; }
     if (j.error) throw new Error('the model server said: ' + AS.plainText(typeof j.error === 'string' ? j.error : j.error.message || 'an error', 200));
+    if (j.usage) usage = j.usage;                                                  // comes in a last piece of its own, with no choices
     var c = j.choices && j.choices[0];
     if (!c) return;
+    thinking += thinkingOf(c.delta).length;
     if (c.delta && typeof c.delta.content === 'string') text += c.delta.content;
     if (typeof c.finish_reason === 'string') finish = c.finish_reason;
   }
@@ -155,17 +175,18 @@ async function readStream(res) {
     lines.forEach(line);
   }
   buf += dec.decode(); if (buf) line(buf);
-  if (!text.trim()) throw new Error('the model sent no text');
-  return { text: text, cut: finish === 'length' || finish === 'max_tokens' };
+  var reply = replyFacts(finish, thinking, usage);
+  if (!text.trim()) throw noTextError(reply);
+  return { text: text, cut: ranOut(finish), reply: reply };
 }
 
-/** One question to one model. Resolves to { text, cut } or rejects with a message in words (with .retryable on a connection that failed). */
+/** One question to one model. Resolves to { text, cut, reply } or rejects with a message in words (with .retryable on a connection that failed, and .reply on an answer without text). */
 async function askModel(base, model, p, timeoutMs, temperature, stream) {
   var req = AS.chatRequest({ base: base, model: model, system: p.system, user: p.user });
   if (temperature != null || stream) {
     var b = JSON.parse(req.init.body);
     if (temperature != null) b.temperature = temperature;
-    if (stream) b.stream = true;
+    if (stream) { b.stream = true; b.stream_options = { include_usage: true }; }        // without it a streamed reply does not say how many tokens it took
     req.init.body = JSON.stringify(b);
   }
   var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, timeoutMs);
@@ -175,7 +196,10 @@ async function askModel(base, model, p, timeoutMs, temperature, stream) {
     if (!r.ok) throw new Error('the model server answered ' + r.status + ': ' + AS.plainText(await r.text(), 200));
     if (stream) return await readStream(r);
     var body = await r.text();
-    return { text: AS.parseChat(body), cut: AS.chatFinish(body).truncated };
+    var d = null; try { d = JSON.parse(body); } catch (e) { /* parseChat says it in words */ }
+    var c = d && !d.error && d.choices && d.choices[0], reply = replyFacts(c && c.finish_reason, thinkingOf(c && c.message).length, d && d.usage);
+    if (c && !(c.message && typeof c.message.content === 'string' && c.message.content.trim())) throw noTextError(reply);
+    return { text: AS.parseChat(body), cut: ranOut(reply.finish), reply: reply };
   } catch (e) {
     if (e && e.name === 'AbortError') throw new Error('no answer within ' + Math.round(timeoutMs / 60000) + ' minutes');
     if (e && e.name === 'TypeError') throw connectionError(base, e);
@@ -277,18 +301,34 @@ function table(rows, head) {
   var line = function (cells) { return '| ' + cells.join(' | ') + ' |'; };
   return [line(head), line(head.map(function () { return '---'; }))].concat(rows.map(line)).join('\n');
 }
-/** The runs that failed, by model and reason, with how long they took before failing. */
+/** The means of what the server said about some replies, in words ('' when it said nothing). */
+function replyWords(replies) {
+  var words = [], avg = function (key) { var xs = replies.map(function (x) { return x && x[key]; }).filter(function (x) { return x != null; }); return xs.length ? Math.round(mean(xs)) : null; };
+  var p = avg('promptTokens'), w = avg('writtenTokens'), t = avg('thinkingChars');
+  if (p != null) words.push(p + ' tokens read');
+  if (w != null) words.push(w + ' tokens written');
+  if (t) words.push(t + ' characters of thinking');
+  return words.length ? ' (' + (replies.length > 1 ? 'on average ' : '') + words.join(', ') + ')' : '';
+}
+/** The runs that failed, second rounds too, by model and reason, with how long they took before failing and what the server said about the reply. */
 function failuresMarkdown(results) {
-  var by = {}, order = [];
-  results.filter(function (r) { return r.error; }).forEach(function (r) {
-    var k = r.model + '\u0000' + r.error;
-    if (!by[k]) { by[k] = { model: r.model, error: r.error, n: 0, seconds: [] }; order.push(k); }
-    by[k].n++; by[k].seconds.push(r.seconds || 0);
+  var by = {}, order = [], all = [];
+  results.forEach(function (r) {
+    all.push({ model: r.model, where: '', error: r.error, seconds: r.seconds, reply: r.reply });
+    [['told', 'told'], ['notTold', 'not told']].forEach(function (s) {
+      var x = r.second && r.second[s[0]];
+      if (x) all.push({ model: r.model, where: ' (second round, ' + s[1] + ')', error: x.error, seconds: x.seconds, reply: x.reply });
+    });
+  });
+  all.filter(function (r) { return r.error; }).forEach(function (r) {
+    var k = r.model + '\u0000' + r.where + '\u0000' + r.error;
+    if (!by[k]) { by[k] = { model: r.model, where: r.where, error: r.error, n: 0, seconds: [], replies: [] }; order.push(k); }
+    by[k].n++; by[k].seconds.push(r.seconds || 0); by[k].replies.push(r.reply);
   });
   if (!order.length) return '';
   return ['## Failed runs', ''].concat(order.map(function (k) {
     var f = by[k];
-    return '- **' + f.model + '**: ' + f.n + ' run' + (f.n === 1 ? '' : 's') + ', after ' + r1(mean(f.seconds)) + ' s on average: ' + f.error;
+    return '- **' + f.model + '**' + f.where + ': ' + f.n + ' run' + (f.n === 1 ? '' : 's') + ', after ' + r1(mean(f.seconds)) + ' s on average: ' + f.error + replyWords(f.replies);
   })).concat(['']).join('\n') + '\n';
 }
 
@@ -301,10 +341,10 @@ function summaryMarkdown(info, totals, perQuestion, failures) {
       .concat(withActions ? [t.actions.runsWithABlock + ' of ' + t.actions.of, t.actions.runsWithABadBlock, t.actions.accepted + ' / ' + t.actions.dropped] : []);
   });
   var md = ['# Model comparison', '', 'Made ' + info.generated + ' with the workspace file `' + info.workspace + '`, ' + info.questions.length + ' questions, ' + info.runs + ' run' + (info.runs === 1 ? '' : 's') + ' each, ' + info.endpoint + '.',
-            'About ' + info.promptTokens + ' tokens in the largest prompt.', '', table(rows, head), '', failures || '',
+            'About ' + info.promptTokens + ' tokens in the largest prompt (an estimate)' + (info.serverPromptTokens ? '; the server counted up to ' + info.serverPromptTokens : '') + '.', '', table(rows, head), '', failures || '',
             '## How to read it', '',
             '- **runs with an invented id**: an answer cited a transaction id or address that is not in the workspace (made up or garbled: the most serious slip in a forensic answer). **copy slips** are the ones one or two characters from a real id.',
-            '- **cut off**: the model ran out of room before it finished (raise the context window of the server, or lower the pattern rows).',
+            '- **cut off**: the model ran out of room before it finished (raise the context window of the server, or lower the pattern rows). A model that thinks can use up the room before it writes any answer: that is a failed run, and its reason says so when the server does.',
             '- **cited nothing**: an answer with no id to check is unsupported.',
             '- **phrases held**: how many of the checks you wrote in the expectations file held (a number that must appear, a claim that must not).',
             '- **runs with a block / bad block / accepted / dropped** (with --actions): whether the model returned a block of actions that Hopline could read, and how many of its proposals survived the checks.',
@@ -411,13 +451,13 @@ async function main() {
       var t1 = Date.now(), one = {};
       try {
         var got = await askRetrying(model, p, 'question ' + (qi + 1) + ' run ' + k + ' round 2 (' + (key === 'told' ? 'told' : 'not told') + ')');
-        one.seconds = r1((Date.now() - t1) / 1000); one.cut = got.ans.cut;
+        one.seconds = r1((Date.now() - t1) / 1000); one.cut = got.ans.cut; one.reply = got.ans.reply;
         fs.writeFileSync(base + '-round2-' + (key === 'told' ? 'told' : 'not-told') + '.txt', got.ans.text + (got.ans.cut ? '\n\n[Cut off: the model stopped before it finished.]' : ''));
         var sc = scoreAnswer(ws, got.ans.text, true, { mustContain: [], mustNotContain: [] }), list = sc.actions.list;
         one.ids = sc.ids; one.found = sc.actions.found; one.blockError = sc.actions.error; one.accepted = sc.actions.accepted; one.dropped = sc.actions.dropped;
         one.nothingMore = sc.actions.found && !sc.actions.error && !sc.actions.accepted && !sc.actions.dropped;
         Object.assign(one, judgeSecond(acts, list));
-      } catch (e) { one = { error: e && e.message ? e.message : String(e), seconds: r1((Date.now() - t1) / 1000) }; }
+      } catch (e) { one = { error: e && e.message ? e.message : String(e), seconds: r1((Date.now() - t1) / 1000) }; if (e && e.reply) one.reply = e.reply; }
       rec2[key] = one;
     }
     return rec2;
@@ -433,21 +473,22 @@ async function main() {
         try {
           var got1 = await askRetrying(model, prompts[qi], 'question ' + (qi + 1) + ' run ' + k), ans = got1.ans, attempts = got1.attempts;
           if (attempts > 1) rec.attempts = attempts;
-          rec.seconds = r1((Date.now() - t0) / 1000); rec.cut = ans.cut; rec.chars = ans.text.length;
+          rec.seconds = r1((Date.now() - t0) / 1000); rec.cut = ans.cut; rec.chars = ans.text.length; rec.reply = ans.reply;
           fs.writeFileSync(path.join(out, safeName(model), 'q' + (qi + 1) + '-run' + k + '.txt'), ans.text + (ans.cut ? '\n\n[Cut off: the model stopped before it finished.]' : ''));
           rec.score = scoreAnswer(ws, ans.text, withActions || questions[qi].task === 'next', expectationsFor(expect, qi + 1));
           var first = rec.score.actions ? { list: rec.score.actions.list, left: rec.score.actions.left } : null;
           if (rec.score.actions) { delete rec.score.actions.list; delete rec.score.actions.left; }              // the ids of the proposals stay out of results.json: the answers are in files of their own
           if (secondRound && first && first.list.length) { var s2 = await secondRoundOf(model, qi, k, first); if (s2) rec.second = s2; }
-        } catch (e) { rec.error = e && e.message ? e.message : String(e); rec.seconds = r1((Date.now() - t0) / 1000); }
+        } catch (e) { rec.error = e && e.message ? e.message : String(e); rec.seconds = r1((Date.now() - t0) / 1000); if (e && e.reply) rec.reply = e.reply; }
         results.push(rec); done++;
-        note('[' + done + '/' + total + '] ' + model + '  question ' + (qi + 1) + '  run ' + k + ': ' + (rec.error ? 'FAILED after ' + rec.seconds + ' s: ' + rec.error : rec.seconds + ' s, ' + rec.score.ids.unknown + ' invented id' + (rec.score.ids.unknown === 1 ? '' : 's') + (rec.cut ? ', cut off' : '')));
-        if (rec.second && rec.second.earlier) note('    round 2: ' + ['told', 'notTold'].map(function (key) { var x = rec.second[key]; return (key === 'told' ? 'told ' : 'not told ') + (!x ? '-' : x.error ? 'FAILED' : !readable(x) ? 'no readable block' : x.declinedAgain + ' declined and ' + x.appliedAgain + ' applied proposed again, ' + x.newActions + ' new'); }).join('; ') + ' (of ' + rec.second.earlier.declined + ' declined, ' + rec.second.earlier.applied + ' applied)');
+        note('[' + done + '/' + total + '] ' + model + '  question ' + (qi + 1) + '  run ' + k + ': ' + (rec.error ? 'FAILED after ' + rec.seconds + ' s: ' + rec.error + replyWords([rec.reply]) : rec.seconds + ' s, ' + rec.score.ids.unknown + ' invented id' + (rec.score.ids.unknown === 1 ? '' : 's') + (rec.cut ? ', cut off' : '')));
+        if (rec.second && rec.second.earlier) note('    round 2: ' + ['told', 'notTold'].map(function (key) { var x = rec.second[key]; return (key === 'told' ? 'told ' : 'not told ') + (!x ? '-' : x.error ? 'FAILED: ' + x.error : !readable(x) ? 'no readable block' : x.declinedAgain + ' declined and ' + x.appliedAgain + ' applied proposed again, ' + x.newActions + ' new'); }).join('; ') + ' (of ' + rec.second.earlier.declined + ' declined, ' + rec.second.earlier.applied + ' applied)');
       }
     }
   }
 
-  var info = { generated: new Date().toISOString(), workspace: path.basename(ws), endpoint: ep.base, runs: runs, stream: stream, retries: retries, actions: anyActions, secondRound: secondRound, expect: !!args.flags.expect, promptTokens: promptTokens,
+  var counted = [].concat.apply([], results.map(function (r) { return [r, r.second && r.second.told, r.second && r.second.notTold]; })).map(function (x) { return (x && x.reply && x.reply.promptTokens) || 0; });
+  var info = { generated: new Date().toISOString(), workspace: path.basename(ws), endpoint: ep.base, runs: runs, stream: stream, retries: retries, actions: anyActions, secondRound: secondRound, expect: !!args.flags.expect, promptTokens: promptTokens, serverPromptTokens: Math.max.apply(null, counted) || null,
                questions: questions.map(function (q, i) { return { n: i + 1, task: q.task, question: q.question || null }; }) };
   var totals = summarise(results, models, anyActions);
   if (secondRound) totals.forEach(function (t) { t.second = secondTotals(results, t.model); });
