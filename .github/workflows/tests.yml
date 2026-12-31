@@ -1,0 +1,35 @@
+# Runs the unit tests and the tool tests on every pull request: the same two steps the deploy workflows (deploy.yml, pages.yml) run before they
+# publish. Without this a failing tool test was seen only after the merge, when it stopped both deploys (2026-12-31, pull request 168).
+#
+# Keep the two commands the same as in the deploy workflows (test/tools/test_deploy_tests_on_pull_requests.py compares them), and the machine too:
+# that failure came from the runner's own version of a system tool, so a test that passes elsewhere says less.
+# The browser tests have their own workflow (browser-tests.yml). A push to master is covered by the deploys.
+name: Unit and tool tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Unit and tool tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0          # the whole history, as in the deploys: the tests of tools/code_version.py read it
+
+      - name: Unit tests
+        run: node --test test/*.test.js
+
+      - name: Tool tests
+        if: always()              # both results are wanted, also when the unit tests fail
+        run: python3 -m pip install --quiet pytest && python3 -m pytest test/tools -q
