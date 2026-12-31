@@ -351,6 +351,17 @@ def test_a_reply_that_ran_out_of_room_is_marked_as_cut_off_and_still_checked(fpa
     assert fpage.inner_text("#aiAsk") == "Ask the local model" and fpage.is_enabled("#aiAsk")
 
 
+def test_a_reply_with_no_text_because_the_room_ran_out_says_so_and_to_ask_again(fpage, mock):
+    scene(fpage, mock)
+    empty = chat(""); empty["choices"][0]["finish_reason"] = "length"
+    model_server(fpage, empty)
+    set_model(fpage); fpage.fill("#aiText", "my own notes"); fpage.click("#aiAsk")
+    fpage.wait_for_function("() => document.getElementById('aiNote').innerText.includes('ran out of room')")
+    note = fpage.inner_text("#aiNote")
+    assert "sent no text" in note and "Ask again" in note and "bad" in (fpage.get_attribute("#aiNote", "class") or "")
+    assert fpage.input_value("#aiText") == "my own notes" and fpage.is_enabled("#aiAsk") and fpage.inner_text("#aiAsk") == "Ask the local model"
+
+
 def test_a_reply_that_finished_normally_has_no_cut_off_marker(fpage, mock):
     scene(fpage, mock)
     answer = "The chain starts at %s." % tid(10)
