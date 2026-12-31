@@ -13,7 +13,7 @@ node tools/compare-models.js workspace.json --models gpt-oss:20b,llama3.1:8b --r
 node tools/compare-models.js workspace.json --models gpt-oss:20b --runs 3 --second-round     # what a model does when it is told what became of its first answer
 ```
 
-`workspace.json` is a file made by **Export > JSON** in the workspace. Before the first run raise the context window of the server (in Ollama, `OLLAMA_CONTEXT_LENGTH=32768`): a prompt is 13,000 to 17,000 tokens with a real case loaded, and the answer needs room too. A model that cannot read it all answers from the first part only, or is cut off (the summary says how large the largest prompt is, and counts the answers that were cut off).
+`workspace.json` is a file made by **Export > JSON** in the workspace. Before the first run raise the context window of the server (in Ollama, `OLLAMA_CONTEXT_LENGTH=65536` if the model then still fits on the card, which `ollama ps` shows): a prompt can pass 30,000 tokens with a real case loaded, and the answer and the model's thinking need room too. A model that cannot read it all answers from the first part only, or is cut off (the summary says how large the largest prompt is, by Hopline's estimate and by the server's own count, which can be a good deal higher, and counts the answers that were cut off).
 
 The models are asked one after the other, each question `--runs` times (the default is 1). A 20B model can take a minute or several per answer, and the first answer of each model also loads it, so a run of 3 models, 6 questions and 3 runs each is an evening, not a coffee. Try `--runs 1` and the built-in questions first. A model that is not there, or that fails, is counted as failed runs and the others go on.
 
@@ -37,6 +37,7 @@ Every answer goes through the checks the workspace has, by running `tools/hoplin
 
 - **Invented ids.** A transaction id or an address in the answer that is not in the workspace: made up, or copied wrongly (a 20B model garbles long addresses). The most serious slip in a forensic answer. **Copy slips** are the ones one or two characters away from a real id; **cited nothing** is an answer with no id to check, which is unsupported.
 - **Cut off.** The model ran out of room and stopped mid-answer.
+- **No text.** The model stopped before it wrote any answer, which counts as a failed run. The reason says why it stopped (`it ran out of room while still thinking (stop reason "length")`), with the tokens read and written and how much was thinking, where the server tells. Tokens read plus tokens written equal to the context window means the model used all of it. More room helps only a model that would have finished: one that goes on thinking uses that up too.
 - **Actions** (with `--actions`, and for a `task:next` question): whether the answer holds a block of actions Hopline can read, how many of the proposals survive the checks (a made-up id, an unknown action, a vertex that is not loaded are dropped), and how many are dropped.
 - **Phrases**, from `--expect`, a JSON file. Keys are question numbers (the first question is `1`); `defaults` applies to every question. Each entry lists regular expressions (case does not matter) that the answer **must contain** or **must not contain**:
 
@@ -72,8 +73,8 @@ The second answers are written to `q<N>-run<K>-round2-told.txt` and `-round2-not
 
 ## What it writes
 
-- `summary.md`: a table with a row per model (failed runs, cut off, mean seconds, runs with an invented id, phrases held, actions accepted and dropped), a **Failed runs** list (which model, how many, after how many seconds, and why: a model that is not pulled says `model 'x' not found`, a refused connection says so with its code), then a table per question. It is also printed.
-- `results.json`: every run with its numbers.
+- `summary.md`: a table with a row per model (failed runs, cut off, mean seconds, runs with an invented id, phrases held, actions accepted and dropped), a **Failed runs** list (which model, how many, after how many seconds, and why, second rounds included: a model that is not pulled says `model 'x' not found`, a refused connection says so with its code), then a table per question. It is also printed.
+- `results.json`: every run with its numbers; `reply` holds the stop reason, the characters of thinking and the tokens read and written (`null` where the server does not say). The thinking itself is not kept.
 - `<model>/q<N>-run<K>.txt`: every answer, as the model wrote it (with `--second-round` also the `-earlier.json` file and the two second answers of each run that was continued).
 
 It prints counts only, never an id. The answers may hold your real ids, so keep the output folder out of any repository.

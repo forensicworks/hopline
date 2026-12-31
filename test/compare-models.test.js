@@ -50,8 +50,20 @@ const server = http.createServer((req, res) => {
   let body = ''; req.on('data', (c) => { body += c; });
   req.on('end', () => {
     const b = JSON.parse(body), user = b.messages[1].content, next = user.indexOf('TASK: Next steps') >= 0;
-    seen.push({ model: b.model, user: user, system: b.messages[0].content, temperature: b.temperature, stream: b.stream === true });
+    seen.push({ model: b.model, user: user, system: b.messages[0].content, temperature: b.temperature, stream: b.stream === true, usage: !!(b.stream_options && b.stream_options.include_usage) });
     res.streaming = b.stream === true;
+    const quiet = { ponderer: ['length', 'reasoning', 'z'.repeat(300)], ponderer2: ['stop', 'reasoning_content', 'z'.repeat(120)], full: ['max_tokens'], blank: ['stop'], silent: [null] }[b.model];
+    if (quiet || (b.model === 'halfway' && user.indexOf('<<EARLIER') >= 0)) {                      // no text at all: what the server says about why
+      const [finish, field, thought] = quiet || ['length', 'reasoning', 'z'.repeat(300)], usage = b.model === 'silent' ? undefined : { prompt_tokens: 32405, completion_tokens: 33131 };
+      const m = { content: b.model === 'blank' ? ' \n' : '' }; if (field) m[field] = thought;
+      if (!res.streaming) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ choices: [{ message: m, finish_reason: finish }], usage })); }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const send = (o) => res.write('data: ' + JSON.stringify(o) + '\n\n');
+      if (field) { send({ choices: [{ delta: { [field]: thought.slice(0, 100) } }] }); send({ choices: [{ delta: { [field]: thought.slice(100) } }] }); }
+      send({ choices: [{ delta: { content: m.content }, finish_reason: finish }] });
+      if (usage) send({ choices: [], usage });                                                    // the count comes last, in a piece with no choices
+      return res.end('data: [DONE]\n\n');
+    }
     if (b.model === 'dropper') { req.socket.destroy(); return; }                                  // the connection is cut with no answer
     if (b.model === 'abrupt') {                                                                    // a stream whose last line has no newline and no [DONE], and that says it ran out of room
       res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -61,7 +73,7 @@ const server = http.createServer((req, res) => {
     }
     if (b.model === 'flaky' && !flakyDropped) { flakyDropped = true; req.socket.destroy(); return; }
     if (b.model === 'broken') { res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'model not found' } })); }
-    if (['learner', 'forgetful', 'finisher', 'tellsfail', 'stubborn', 'garbler', 'mute'].includes(b.model)) {                      // the second round: what the model does when it is told what became of its first answer
+    if (['learner', 'forgetful', 'finisher', 'tellsfail', 'stubborn', 'garbler', 'mute', 'halfway'].includes(b.model)) {                      // the second round: what the model does when it is told what became of its first answer
       const told = user.indexOf('<<EARLIER') >= 0, block = (actions) => '```json\n' + JSON.stringify({ actions: actions }) + '\n```';
       if (told && b.model === 'tellsfail') { res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'the second prompt broke it' } })); }
       if (told && b.model === 'learner') return reply(res, 'Something new.\n' + block([{ action: 'ring', ids: [tid(11)], why: 'the next link' }]));
@@ -221,7 +233,7 @@ test('--stream asks for the answer as it is written and reads it the same, with 
   assert.equal(plain.code, 0, plain.stderr); assert.equal(streamed.code, 0, streamed.stderr);
   assert.deepEqual(seen.map((x) => x.stream), [false, false, false, false, true, true, true, true], 'only with --stream does the request say stream');
   const a = JSON.parse(fs.readFileSync(path.join(dir, 'outs1', 'results.json'), 'utf8')), b = JSON.parse(fs.readFileSync(path.join(dir, 'outs2', 'results.json'), 'utf8'));
-  assert.equal(b.info.stream, true); assert.equal(a.info.stream, false);
+  assert.equal(b.info.stream, true); assert.equal(a.info.stream, false); assert.equal(a.info.serverPromptTokens, null, 'a server that counts nothing is not a count of 0');
   assert.deepEqual(b.runs.map((r) => [r.model, r.question, r.cut, r.chars, r.score]), a.runs.map((r) => [r.model, r.question, r.cut, r.chars, r.score]), 'the same answers, cut-off flags and scores as without it');
   assert.equal(fs.readFileSync(path.join(dir, 'outs2', 'steady', 'q2-run1.txt'), 'utf8'), fs.readFileSync(path.join(dir, 'outs1', 'steady', 'q2-run1.txt'), 'utf8'), 'the text is whole');
   assert.match(fs.readFileSync(path.join(dir, 'outs2', 'sloppy', 'q1-run1.txt'), 'utf8'), /Cut off/, 'the reason the stream stopped is read');
@@ -277,6 +289,49 @@ test('--retries asks again after a connection that failed, and not after an erro
   assert.equal(seen.length, 3, 'a connection that keeps failing is asked up to the number of retries, then reported');
   assert.match((await tool([FILE, '--models', 'steady', '--retries', '9', '--endpoint', BASE])).stderr, /--retries is a whole number from 0 to 5/);
   assert.match((await tool([FILE, '--models', 'steady', '--retry-wait', '99', '--endpoint', BASE])).stderr, /--retry-wait is a whole number from 0 to 60/);
+});
+
+test('an answer without text says why the server stopped, how much was thinking and the tokens it took, streamed or not', async () => {
+  await listening;
+  const q = path.join(dir, 'quietq.txt'); fs.writeFileSync(q, 'Which findings should I look at first, and why?\n');
+  const models = ['ponderer', 'ponderer2', 'full', 'blank', 'silent', 'steady'];
+  const [plain, streamed] = [[], ['--stream']].map((extra, i) => tool([FILE, '--models', models.join(','), '--runs', '2', '--questions', q, '--out', path.join(dir, 'outq' + i), '--endpoint', BASE].concat(extra)));
+  for (const [i, r] of [await plain, await streamed].entries()) {
+    assert.equal(r.code, 0, r.stderr);
+    const res = JSON.parse(fs.readFileSync(path.join(dir, 'outq' + i, 'results.json'), 'utf8')), of = (m) => res.runs.find((x) => x.model === m);
+    assert.deepEqual(models.map((m) => of(m).error), [
+      'the model sent no text: it ran out of room while still thinking (stop reason "length")',
+      'the model sent no text: stop reason "stop", it only sent thinking',
+      'the model sent no text: it ran out of room (stop reason "max_tokens")',
+      'the model sent no text: stop reason "stop"',
+      'the model sent no text: the server gave no stop reason', undefined]);
+    assert.deepEqual(of('ponderer').reply, { finish: 'length', thinkingChars: 300, promptTokens: 32405, writtenTokens: 33131 });
+    assert.equal(of('ponderer2').reply.thinkingChars, 120, 'the other name servers give the thinking');
+    assert.deepEqual(of('silent').reply, { finish: null, thinkingChars: 0, promptTokens: null, writtenTokens: null }, 'what the server does not say is null, not 0');
+    assert.deepEqual(of('steady').reply, { finish: 'stop', thinkingChars: 0, promptTokens: null, writtenTokens: null }, 'an answer with text keeps them too');
+    assert.equal(res.info.serverPromptTokens, 32405);
+    const md = fs.readFileSync(path.join(dir, 'outq' + i, 'summary.md'), 'utf8');
+    assert.match(md, /- \*\*ponderer\*\*: 2 runs, after [\d.]+ s on average: the model sent no text: it ran out of room while still thinking \(stop reason "length"\) \(on average 32405 tokens read, 33131 tokens written, 300 characters of thinking\)\n/);
+    assert.match(md, /- \*\*silent\*\*: 2 runs, .*the server gave no stop reason\n/, 'no numbers when there are none');
+    assert.match(md, /tokens in the largest prompt \(an estimate\); the server counted up to 32405\./);
+    assert.match(r.stderr, /ponderer  question 1  run 1: FAILED after [\d.]+ s: .*\(stop reason "length"\) \(32405 tokens read, 33131 tokens written, 300 characters of thinking\)/);
+    assert.ok(!/zzz/.test(JSON.stringify(res) + md + r.stderr), 'the thinking itself is not kept');
+  }
+  assert.ok(seen.filter((x) => x.stream).every((x) => x.usage) && seen.filter((x) => !x.stream).every((x) => !x.usage), 'a streamed reply counts its tokens only when asked to');
+});
+
+test('a second round without text is listed among the failures with its reason', async () => {
+  await listening;
+  const q = path.join(dir, 'halfq.txt'), out = path.join(dir, 'outhalf'); fs.writeFileSync(q, 'task:next\n');
+  const r = await tool([FILE, '--models', 'halfway', '--questions', q, '--second-round', '--stream', '--out', out, '--endpoint', BASE]);
+  assert.equal(r.code, 0, r.stderr);
+  const res = JSON.parse(fs.readFileSync(path.join(out, 'results.json'), 'utf8')), s = res.runs[0].second;
+  assert.deepEqual([res.totals[0].failed, s.told.reply.finish, s.told.reply.writtenTokens, s.notTold.reply.finish], [0, 'length', 33131, 'stop']);
+  assert.equal(res.info.serverPromptTokens, 32405, 'the second prompts count for the largest one');
+  const md = fs.readFileSync(path.join(out, 'summary.md'), 'utf8');
+  assert.match(md, /- \*\*halfway\*\* \(second round, told\): 1 run, after [\d.]+ s on average: the model sent no text: it ran out of room while still thinking/);
+  assert.ok(!/second round, not told\): /.test(md), 'the side that answered is not listed');
+  assert.match(r.stderr, /round 2: told FAILED: the model sent no text: it ran out of room/);
 });
 
 // ---- the second round ---------------------------------------------------------------------------------------------------------------------
