@@ -351,6 +351,14 @@ test('parseChat: the text of a reply, and a clear message for every way it can g
   assert.throws(() => As.parseChat(null), /no text/);
 });
 
+test('parseChat: an answer without a word says that the room ran out when the server says so, and to ask again', () => {
+  const r = (finish, content) => ({ choices: [{ message: { content: content || '' }, finish_reason: finish }] });
+  for (const f of ['length', 'max_tokens']) assert.throws(() => As.parseChat(JSON.stringify(r(f))), (e) => e.message === As.NO_ROOM, f);
+  assert.match(As.NO_ROOM, /^The model sent no text: it ran out of room.*Ask again.*num_ctx/);
+  assert.throws(() => As.parseChat(r('stop')), (e) => e.message === 'The model sent no text.', 'any other reason is not guessed at');
+  assert.equal(As.parseChat(r('length', 'Half an')), 'Half an', 'half an answer is still an answer');
+});
+
 test('chatFinish: says when the model ran out of room, and never throws', () => {
   const reply = (finish) => ({ choices: [{ message: { content: 'Hi' }, finish_reason: finish }] });
   assert.deepEqual(As.chatFinish(reply('length')), { reason: 'length', truncated: true });
@@ -485,6 +493,26 @@ test('idSets: the transaction that an open end says is not loaded is an id of th
   const parsed = As.parseActions('```json\n' + JSON.stringify({ actions: [{ action: 'load', id: tid(24), why: 'the funder is not loaded' }] }) + '\n```');
   const r = As.validateActions(parsed, { evidence: As.idSets(sum, null).evidence, workspace: As.idSets(sum, null).workspace, loaded: () => false, groupOf: () => null });
   assert.deepEqual([r.actions.length, r.dropped.length, r.actions[0].text], [1, 0, 'Load transaction ' + tid(24).slice(0, 6) + '\u2026' + tid(24).slice(-6)]);
+});
+
+test('prompt: a side with nothing open says so, and a named wallet at the end of the trail has its address', () => {
+  const g = new Graph(); add(g, 1, [IN(90, 0, a('ex'), 1000)], [OUT(a('vic'), 900)]);
+  const t = traceFixture();
+  t.openEnds.prev.named = [{ label: 'VICTIM', count: 6, sats: 500, wallets: 5, addresses: ['v1', 'v2', 'v3', 'v4', 'v5'].map(a) }, { label: 'one', count: 1, sats: 7, wallets: 1, addresses: [a('w1')] }];
+  const sum = As.summary(g, An.analyse(g, {}), { trace: t }), tr = evidenceOf(As.prompt(sum, 'triage', {}));
+  assert.deepEqual([tr.trace.openEnds.next.nothingOpen, tr.trace.openEnds.prev.nothingOpen], [false, true]);
+  assert.deepEqual(tr.trace.openEnds.prev.namedWalletsReached, [{ name: 'VICTIM', btc: 0.000005, addresses: [a('v1'), a('v2'), a('v3')], moreWallets: 2 }, { name: 'one', btc: 7e-8, addresses: [a('w1')] }]);
+  assert.deepEqual(tr.trace.openEnds.next.namedWalletsReached, [{ name: 'Svc', btc: 0.000001, addresses: [] }], 'a trace without addresses still works, and the name is cleaned');
+  assert.match(tr.trace.openEndsRule, /nothingOpen: true has no open end/);
+  ['next', 'prev'].forEach((k) => assert.ok(tr.untrustedFields.includes('trace.openEnds.' + k + '.namedWalletsReached[].name')));
+  assert.ok(As.idSets(sum, null).evidence.addresses.has(a('v5')), 'an answer may cite it');
+});
+
+test('prompt: the block of actions is asked for again after the evidence, only when the model may propose actions', () => {
+  const g = new Graph(); add(g, 1, [IN(90, 0, a('ex'), 1000)], [OUT(a('vic'), 900)]);
+  const sum = As.summary(g, An.analyse(g, {}), {}), after = (p) => p.user.split('\nEVIDENCE>>')[1];
+  assert.equal(after(As.prompt(sum, 'ask', { question: 'Why?' })), ''); assert.equal(after(As.prompt(sum, 'triage', {})), '');
+  for (const p of [As.prompt(sum, 'ask', { question: 'Why?', actions: true }), As.prompt(sum, 'next', {})]) assert.match(after(p), /^\n\nREMINDER: .*ONE fenced JSON block.*\(\{"actions":\[\]\}\)\.$/);
 });
 
 test('prompt: a short form of the trail goes into the evidence, with the first hand-offs and open ends and its limits', () => {

@@ -378,10 +378,25 @@ test('trace: the reference, the hand-offs and how each side of the trail ends, a
   assert.equal(t.reference, A('ran'));
   assert.equal(t.handoffs.length, 3);
   assert.deepEqual([t.openEnds.next.count, t.openEnds.next.unchecked, t.openEnds.next.notLoaded, t.openEnds.next.resting], [2, 1, 1, { count: 1, sats: 150 }]);
-  assert.deepEqual(t.openEnds.next.named, [{ label: 'Service q2x', count: 1, sats: 100 }]);
+  assert.deepEqual(t.openEnds.next.named, [{ label: 'Service q2x', count: 1, sats: 100, wallets: 1, addresses: [addr('q2')] }]);
   assert.deepEqual(t.openEnds.next.rows.map((r) => [r.kind, r.amount, r.depth]), [['unchecked', 80, 1], ['spent', null, 3]]);
   assert.ok(t.openEnds.prev.count >= 1);
   assert.equal(JSON.parse(JSON.stringify(t)).handoffs.length, 3, 'plain data: it survives JSON');
+});
+
+test('trace: wallets with one name are told apart, the largest first, and a hidden one is not named', () => {
+  const tag = (id) => (id === A('q2') || id === A('q3') ? 'WATCH' : null), idx = R.index(caseGraph());
+  const n = R.trace(idx, A('ran'), { hub: services, name: svcName, stop: tag }).openEnds.next.named;
+  assert.deepEqual(n, [{ label: 'WATCH', count: 2, sats: 180, wallets: 2, addresses: [addr('q2'), addr('q3')] }]);
+  const cut = R.trace(idx, A('ran'), { hub: services, name: svcName, stop: tag, has: (id) => id !== A('q2') }).openEnds.next.named;
+  assert.deepEqual(cut, [{ label: 'WATCH', count: 1, sats: 80, wallets: 1, addresses: [addr('q3')] }]);
+});
+
+test('trace: a named wallet that was paid twice is one wallet, and its coins count together for the order', () => {
+  const g = new Graph();
+  g.addTx(esplora(1, 1000, [[90, 0, 'p1', 1000]], [['w2', 300], ['w1', 400], ['w2', 200]]));
+  const n = R.trace(R.index(g), A('p1'), { hub: () => false, name: () => null, stop: (id) => (id === A('w1') || id === A('w2') ? 'X' : null) }).openEnds.next.named;
+  assert.deepEqual(n, [{ label: 'X', count: 3, sats: 900, wallets: 2, addresses: [addr('w2'), addr('w1')] }]);
 });
 
 test('trace: with `has`, only what is shown comes in, so a report cannot say more than the screen did', () => {

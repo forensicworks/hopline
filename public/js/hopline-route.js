@@ -554,7 +554,15 @@
       named = named.filter(function (n) { return has(ID.tx(n.txid)) && has(n.id); });
     }
     var byName = new Map(), unchecked = 0;
-    named.forEach(function (n) { var x = byName.get(n.label) || { label: n.label, count: 0, sats: 0 }; x.count++; x.sats += n.amount || 0; byName.set(n.label, x); });
+    named.forEach(function (n) {
+      var x = byName.get(n.label) || { label: n.label, count: 0, sats: 0, by: new Map() };
+      x.count++; x.sats += n.amount || 0; if (n.address) x.by.set(n.address, (x.by.get(n.address) || 0) + (n.amount || 0));
+      byName.set(n.label, x);
+    });
+    byName.forEach(function (x) {                                                          // several wallets can have one name (a tag, for example): which ones, the largest first
+      var by = x.by; delete x.by;
+      x.wallets = by.size; x.addresses = Array.from(by.keys()).sort(function (a, b) { return by.get(b) - by.get(a) || (a < b ? -1 : 1); }).slice(0, 5);
+    });
     ends.forEach(function (e) { if (e.kind === 'unchecked') unchecked++; });
     return { count: ends.length, sats: ends.reduce(function (t, e) { return t + (e.amount || 0); }, 0), unchecked: unchecked, notLoaded: ends.length - unchecked,
              resting: has ? null : oe.resting, named: Array.from(byName.values()).sort(function (a, b) { return b.sats - a.sats || (a.label < b.label ? -1 : 1); }),
@@ -562,7 +570,7 @@
   }
   /**
    * How far the trail from the reference got, as plain data for a report, the evidence summary and the command-line tool:
-   *   { reference, handoffs: [...as handoffs()], openEnds: { next, prev } } where each side is { count, sats, unchecked, notLoaded, resting, named: [{ label, count, sats }], rows: [first 20] }.
+   *   { reference, handoffs: [...as handoffs()], openEnds: { next, prev } } where each side is { count, sats, unchecked, notLoaded, resting, named: [{ label, count, sats, wallets (how many), addresses (the 5 largest) }], rows: [first 20] }.
    * opts: { starts (vertex ids: the hand-offs run from each of them, the open ends from the reference only), hub, name(vertexId) -> a name (for the hand-offs: always), listed(vertexId) -> a list's name for a wallet that is not a service (more hand-offs), stop(vertexId) -> a name or null (for the open ends: the stop-at-labelled setting), max, has(vertexId) }.
    * With `has`, only what that says is shown is kept (the report: nothing outside what is on screen comes in through here), and counts are of what is kept.
    */

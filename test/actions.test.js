@@ -215,13 +215,13 @@ function scene() {
 }
 const evidenceOf = (p) => JSON.parse(p.user.split('<<EVIDENCE (JSON)\n')[1].split('\nEVIDENCE>>')[0]);
 
-test('prompt: with the setting off the prompt is the one it was; with it on the list and the format are added after the task and nothing else changes', () => {
+test('prompt: with the setting off the prompt is the one it was; with it on the list and the format are added after the task, with a reminder at the end, and nothing else changes', () => {
   const { g, an } = scene(), sum = As.summary(g, an, {});
   const off = As.prompt(sum, 'triage'), on = As.prompt(sum, 'triage', { actions: true });
   assert.deepEqual([off.actions, on.actions], [false, true]);
   assert.ok(!off.text.includes('ACTIONS (optional)'));
   assert.equal(on.system, off.system, 'the rules are the same nine lines');
-  assert.equal(on.user.replace('\n\n' + As.ACTIONS_TEXT, ''), off.user, 'the only difference is the actions text, right after the task');
+  assert.equal(on.user.replace('\n\n' + As.ACTIONS_TEXT, '').replace('\n\n' + As.ACTIONS_REMINDER, ''), off.user, 'the only differences are the actions text, right after the task, and the reminder at the end');
   assert.equal(off.user, As.prompt(sum, 'triage', { actions: false }).user);
   assert.deepEqual(evidenceOf(on), evidenceOf(off), 'the evidence is the same');
   const q = As.prompt(sum, 'ask', { question: 'Where did it go?', actions: true }).user;
